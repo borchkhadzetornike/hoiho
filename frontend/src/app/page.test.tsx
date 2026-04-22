@@ -3,10 +3,15 @@ import { describe, expect, it } from "vitest";
 
 import Page from "./page";
 
-describe("home page (slice 0 placeholder)", () => {
-  it("renders the hoiho slice-0 copy", () => {
+describe("home page", () => {
+  it("renders the hoiho heading", () => {
     render(<Page />);
-    expect(screen.getByRole("heading", { name: /hoiho/i })).toBeInTheDocument();
-    expect(screen.getByText(/slice 0/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /hoiho/i, level: 1 })).toBeInTheDocument();
+  });
+
+  it("links to the design system gallery", () => {
+    render(<Page />);
+    const link = screen.getByRole("link", { name: /open the gallery/i });
+    expect(link).toHaveAttribute("href", "/design-system");
   });
 });

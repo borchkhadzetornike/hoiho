@@ -1,0 +1,26 @@
+hoiho — bundled font licences
+==============================
+
+The fonts under this directory are redistributed with the project. Each is
+governed by its upstream licence; all three are permissive.
+
+------------------------------------------------------------------------------
+space-grotesk-variable.woff2
+------------------------------------------------------------------------------
+Space Grotesk by Florian Karsten <https://florian.karsten.org/>
+Licensed under the SIL Open Font License, Version 1.1.
+<https://scripts.sil.org/OFL>
+
+------------------------------------------------------------------------------
+inter-variable.woff2
+------------------------------------------------------------------------------
+Inter by Rasmus Andersson <https://rsms.me/inter>
+Licensed under the SIL Open Font License, Version 1.1.
+<https://scripts.sil.org/OFL>
+
+------------------------------------------------------------------------------
+material-symbols-outlined.woff2
+------------------------------------------------------------------------------
+Material Symbols by Google <https://github.com/google/material-design-icons>
+Licensed under the Apache License, Version 2.0.
+<http://www.apache.org/licenses/LICENSE-2.0>

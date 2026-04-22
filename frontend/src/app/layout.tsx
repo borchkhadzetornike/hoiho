@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
-import "./globals.css";
+
+import { cn } from "@/lib/cn";
+import { inter, spaceGrotesk } from "@/lib/fonts";
+import "@/styles/globals.css";
 
 export const metadata: Metadata = {
   title: "hoiho",
@@ -12,8 +15,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark h-full antialiased">
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html
+      lang="en"
+      className={cn("dark h-full antialiased", spaceGrotesk.variable, inter.variable)}
+    >
+      <body className="min-h-full flex flex-col font-body bg-background text-on-surface">
+        {children}
+      </body>
     </html>
   );
 }
