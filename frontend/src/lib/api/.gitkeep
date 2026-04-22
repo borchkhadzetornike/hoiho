@@ -1,0 +1,3 @@
+# Generated TypeScript client lands here.
+# Produced by `pnpm run generate-api` (configured in ../../../openapi-ts.config.ts).
+# Slice 2+ populates this directory; slice 0 just reserves it.
