@@ -94,4 +94,4 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Return a cached :class:`Settings` instance."""
-    return Settings()  # type: ignore[call-arg]
+    return Settings()

@@ -16,7 +16,73 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
-## 2026-04-22 — slice 0 complete: bootstrap + config realignment
+## 2026-04-22 — slice 1 complete: design foundation
+
+**Who:** Claude Code (main thread), Tornike approving.
+**What:** Design-system foundation landed end-to-end — tokens, typography, dark-mode infrastructure, self-hosted fonts, 12 primitives, AppShell + Sidebar + Topbar, and a `/design-system` gallery. Twelve Vitest tests green; `pnpm type-check`, `pnpm lint`, `pnpm build` clean.
+
+**Token system.** `src/styles/tokens.css` now carries the full Kinetic-Precision palette: five surface tiers (`surface-container-lowest|low|default|high|highest`) + `surface-dim|bright|variant`, primary=`#ffcc01` (ClickHouse gold), on-* pairs, outline, and three status tones (`status-ok`, `status-warn`, `status-error`). `src/styles/globals.css` uses `@theme inline` to alias every custom property to the Tailwind `--color-*` / `--font-*` / `--radius-*` slots. Result: callers write `bg-surface-container-low`, not `bg-[var(--surface-container-low)]`.
+
+**Dark-mode infrastructure.** `@custom-variant dark (&:where(.dark, .dark *));` in `globals.css` plus `color-scheme: dark` on `:root`. The latter is load-bearing: without it, native controls (scrollbars, date pickers, selects) render in light theme and look wrong against the dark app chrome. The `<html>` element carries the `dark` class applied by `RootLayout`.
+
+**Fonts self-hosted.** Space Grotesk + Inter variable WOFF2 via `next/font/local`; Material Symbols Outlined via a direct `@font-face` rule in `globals.css`. All three files committed to `frontend/public/fonts/`. `spaceGrotesk.variable` → `--font-space-grotesk` (headline), `inter.variable` → `--font-inter` (body). ADR-0006 ("no Google Fonts CDN at runtime") now covers text fonts too, not just icons. `next/font/google` not used anywhere.
+
+**Icon wrapper (`src/lib/icon.tsx`) enforces accessibility by type.** Discriminated union: decorative icons (`<Icon name="dns" />`) get `aria-hidden="true"`; meaningful icons (`<Icon name="logout" label="Sign out" />`) get `role="img"` + `aria-label`. Raw `<span class="material-symbols-outlined">` is now a lint-able anti-pattern — always go through `Icon`.
+
+**Primitives built (12).** Button (primary/secondary/ghost/destructive/icon × sm/md/lg), Input (with `invalid` prop → aria-invalid + ring-error), Textarea, Label (default/emphasized), FormField (render-prop API with `useId` + `aria-describedby` + `role="alert"` on the hint/error element), Card (lowest/low/default/high/highest/glass), Badge (7 tones), Chip (active/muted), StatusDot (required `label` prop, `role="img"`), Avatar (initials fallback), Spinner. A deliberate no-build list went to `docs/design-system.md` for later slices (Modal, Popover, Toast, Tooltip, Tabs, DataTable, CommandPalette, NumberInput, Select, DateRangePicker, Skeleton).
+
+**Shell.** `src/components/shell/` ships AppShell (fixed 256px sidebar + sticky topbar + scrolling main), Sidebar, NavItem, and Topbar. "Coming soon" nav items render as a `<div>` (NOT an anchor) with a Soon `<Chip>`, so keyboard focus can't land on a dead link.
+
+**FormField accepts `string | undefined` for `error` / `hint`.** `exactOptionalPropertyTypes: true` normally forbids `undefined`, but react-hook-form's `errors.field?.message` is `string | undefined`, and conditional-spread boilerplate on every call site isn't worth the strictness. Explicit `string | undefined` in the type documents that this prop is designed to accept form state directly.
+
+**Verification at the end of slice 1** (before slice 2 built its UI on top): `pnpm type-check` green, `pnpm lint` clean (0 errors 0 warnings), 12 Vitest tests green, `pnpm build` produced an optimized production bundle. `docs/design-system.md` documents hard rules + token reference + component inventory + the deferred list.
+
+**Learned — radius naming.** Tailwind's default radius scale is `xs sm md lg xl full`. The Stitch HTML export used values like `0.125rem | 0.25rem | 0.375rem | 0.5rem | 0.75rem` without names. Decision (per ADR-0007 follow-up): keep Tailwind's standard *names*, use the HTML export's *values*. `rounded-md` = 0.375rem throughout the app; matches the export.
+
+**Next for slice 1:** nothing — design foundation is closed. Slices 3 → 9 will add new primitives as needed (e.g. DataTable lands in slice 6). Slice 2 (auth spine) built its login / me / change-password pages on top of these primitives without needing a single HTML stub.
+
+---
+
+## 2026-04-22 — slice 2 complete: auth spine
+
+**Who:** Claude Code (main thread), Tornike approving.
+**What:** Full authentication stack end-to-end — backend migration, password hashing, session cookie middleware, `/auth/login`, `/auth/logout`, `/me`, `/me/change-password`, rate-limit, forced-change flow, initial-superuser seed, frontend login / me / change-password pages. 18 pytest tests + 16 Vitest tests green; mypy strict clean; ruff clean; ESLint clean; `pnpm build` clean.
+
+**Schema (first Alembic migration).** `0001_add_users_sessions_audit_log.py`: `users` (UUID PK, email unique, password_hash, role enum, is_active, must_change_password, last_login_at, created_at, updated_at), `sessions` (UUID PK, `token_hash BYTEA` unique+indexed, user_id FK CASCADE, expires_at, last_seen_at, created_at, ip, user_agent), `audit_log` (UUID PK, at, event_type, actor_user_id FK RESTRICT, target_user_id FK RESTRICT, ip, user_agent, detail JSONB). All types use `postgresql.UUID/BYTEA/JSONB` explicitly so the migration is portable across pg driver versions.
+
+**Session tokens: at-rest hashing per ADR-0002 amendment.** `secrets.token_urlsafe(32)` → 43-char base64 string sent to the browser as the `hoiho_session` cookie; `sha256(token).digest()` stored in `sessions.token_hash` (`BYTEA`, 32 bytes, unique index). A stolen DB row can't be replayed — the raw token isn't recoverable. `token_hash` is the lookup key; the table's own UUID PK is unrelated and exists only for FK plumbing.
+
+**Rate-limit: audit-log counter, not slowapi.** Counts `audit_log` rows where `event_type = 'LOGIN_FAILURE' AND ip = $1 AND detail->>'email' = $2 AND at > now() - interval '15 minutes'` (JSONB `->>` operator via SQLAlchemy `.astext`). Decision: this is per-IP-+-email, not per-IP. A rate limit keyed on IP alone would let an attacker with stolen emails DoS the accounts they target by flooding from one IP; keyed on IP+email, attackers are constrained to their own `(ip, email)` bucket. slowapi was in deps from slice 0 but is now unused for this code path — left installed for generic FastAPI rate-limiting in future slices.
+
+**Persisting LOGIN_FAILURE audit rows required a manual commit.** `get_session()` dep had `except: rollback` which caught `HTTPException` too, rolling back the audit row *before* it committed. Fix: `await session.commit()` explicitly before `raise HTTPException(401)` in the auth handler. Without this, the rate-limit counter always reads 0 failures — silent and subtle.
+
+**Forced `must_change_password` flow.** Initial-superuser seed (`_seed_initial_superuser` in `main.py` lifespan) inserts a `must_change_password=True` user. `/me` happily returns the flag; the frontend `/me` page redirects to `/change-password` if the flag is true. The flag is cleared **only** inside `/me/change-password` on a successful update (lines 91–95 of `backend/src/hoiho/api/me.py`). Explicit regression test `test_must_change_password_persists_across_crashed_session` (in `backend/tests/test_change_password.py`): logs in, hits /me (flag true), logs out, logs in again — flag still true. Simulates a crash during the first change flow.
+
+**Windows testcontainers fixes (permanent in `conftest.py`).** Two things hit the floor hard: (1) Ryuk reaper binds to a random container port that Docker Desktop's Windows socket doesn't always expose; (2) psycopg refuses to run on ProactorEventLoop (Windows default). Added at the top of `backend/tests/conftest.py`, before any imports that touch asyncio or testcontainers:
+```python
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
+```
+Without either line, the whole test file fails to load.
+
+**Strict-mypy fallout.** Several Pydantic response models used `ok: bool = Field(True)` which mypy reads as "required field with default"; switching to plain `ok: bool = True` kept the default while satisfying the type checker. The `pydantic.mypy` plugin was added to `pyproject.toml` for accurate model inference; `[[tool.mypy.overrides]] module="tests.*"` relaxes `disallow_untyped_defs` (pytest fixture composition fights strict typing) while keeping `check_untyped_defs=True`. Tests directory still type-checked — just not forced to annotate every `def`.
+
+**Frontend auth pages.** `(public)/login/page.tsx` (Server Component, redirects if already authed), `(authed)/layout.tsx` (Server Component guard — `redirect("/login")` on missing session), `(authed)/me/page.tsx` (Server Component, redirects to `/change-password` if `must_change_password`), `(authed)/change-password/page.tsx`. Client components: `LoginForm` (react-hook-form + zod, min-12 password, maps `ApiError.code` to human messages: `INVALID_CREDENTIALS` / `ACCOUNT_DISABLED` / `RATE_LIMITED`), `ChangePasswordForm` (current + new + confirm, refines on client-side mismatch AND `new_password !== current_password`, maps backend `INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED` codes to field errors), `LogoutButton`.
+
+**Auth server-only helper — `resolveUser()` wrapped in React `cache()`.** The (authed) layout guard calls it to decide "is this user logged in?" and individual pages (e.g. `/me`) call it for their own data. Without `cache()` that would be two `/me` backend round-trips per request; wrapped in `cache()`, it's one.
+
+**`redirect()` throws — scope try/catch accordingly.** `redirect()` in Next 16 throws `NEXT_REDIRECT`, which a naive `try { await getMe(); redirect(...) } catch {}` swallows silently. `(public)/login/page.tsx` resolves the target inside the try, then calls `redirect()` outside. This kept the login page from looking stuck-on-itself when the user already had a valid cookie.
+
+**API client.** `src/lib/api-client.ts` — hand-rolled, minimal: `login`, `logout`, `getMe`, `changePassword`, plus an `ApiError` class carrying `status` + `code`. `credentials: "include"` on every fetch so the HttpOnly cookie rides along. Server-side fetches resolve `NEXT_PUBLIC_API_URL` → default `http://backend:8000` (compose networking); browser fetches default to `http://localhost:8000`. File will be superseded by `@hey-api/openapi-ts` codegen once the generated client is committed (ADR-0004).
+
+**Verification at the end of slice 2:** backend 18/18 tests green (see `backend/tests/test_auth.py`, `test_change_password.py`, `test_me.py`, `test_sessions.py`, `test_rate_limit.py`, `test_config.py`), ruff + mypy strict clean; frontend 16/16 Vitest tests green, `pnpm type-check` clean, `pnpm lint` 0 errors 0 warnings, `pnpm build` produced an optimized bundle with `/login`, `/me`, `/change-password`, `/design-system` routes.
+
+**Next:** slice 3 (cluster management). Brief is in the status file and the original phase-1 plan.
+
+---
+
+
 
 **Upstream rough edge — `clickhouse-connect` `[async]` extra:** version 0.15.1's README documents `pip install clickhouse-connect[async]` and `clickhouse_connect.get_async_client()`, but 0.15.1's PyPI metadata does **not** publish an `async` extra (provides only `sqlalchemy, numpy, pandas, polars, arrow, orjson, tzlocal`). `uv` silently tolerates the phantom extra but pulls nothing extra. The async wrapper lives in the **base** package — `pip install clickhouse-connect` is enough. `pyproject.toml` reverted to bare `clickhouse-connect` to match reality.
 

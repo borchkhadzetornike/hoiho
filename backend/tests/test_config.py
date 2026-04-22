@@ -28,7 +28,7 @@ def _build_settings(monkeypatch: pytest.MonkeyPatch, origins_value: str) -> Sett
     monkeypatch.setenv("HOIHO_INITIAL_SUPERUSER_EMAIL", "admin@example.test")
     monkeypatch.setenv("HOIHO_INITIAL_SUPERUSER_PASSWORD", "test-password-1234")
     monkeypatch.setenv("HOIHO_ALLOWED_ORIGINS", origins_value)
-    return Settings()  # type: ignore[call-arg]
+    return Settings()
 
 
 def test_allowed_origins_parses_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:

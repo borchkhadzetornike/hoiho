@@ -14,11 +14,17 @@
     "generate-api": "openapi-ts"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/space-grotesk": "^5.2.10",
+    "@hookform/resolvers": "^5.2.2",
     "clsx": "^2.1.1",
+    "material-symbols": "^0.44.3",
     "next": "16.2.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "tailwind-merge": "^3.5.0"
+    "react-hook-form": "^7.73.1",
+    "tailwind-merge": "^3.5.0",
+    "zod": "^4.3.6"
   },
   "devDependencies": {
     "@hey-api/openapi-ts": "0.96.1",

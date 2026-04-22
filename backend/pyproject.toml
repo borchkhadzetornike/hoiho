@@ -46,6 +46,21 @@ strict = true
 python_version = "3.12"
 explicit_package_bases = true
 mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "testcontainers.*"
+ignore_missing_imports = true
+
+# Test fixtures are notoriously tedious to fully type (AsyncIterator yields,
+# pytest's dynamic fixture composition). Keep mypy checking tests/ but relax
+# the "must annotate every def" rules. Production code under src/hoiho stays
+# strict — see the top-level [tool.mypy] block.
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+check_untyped_defs = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
