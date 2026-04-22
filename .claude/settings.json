@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-python.sh",
+            "if": "Edit(backend/**/*.py)|Write(backend/**/*.py)",
+            "timeout": 30,
+            "statusMessage": "Formatting Python…"
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-frontend.sh",
+            "if": "Edit(frontend/**/*.ts)|Edit(frontend/**/*.tsx)|Write(frontend/**/*.ts)|Write(frontend/**/*.tsx)",
+            "timeout": 60,
+            "statusMessage": "Formatting frontend…"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>RBAC Management | ClickHouse Console</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;family=Inter:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "inverse-on-surface": "#303030",
+                        "on-primary": "#3d2f00",
+                        "error": "#ffb4ab",
+                        "tertiary-fixed": "#95f1ff",
+                        "surface": "#131313",
+                        "primary": "#ffedc3",
+                        "on-tertiary-fixed": "#001f24",
+                        "surface-dim": "#131313",
+                        "on-secondary-fixed": "#3b0900",
+                        "on-tertiary": "#00363d",
+                        "tertiary-container": "#00e7fe",
+                        "secondary-fixed-dim": "#ffb5a0",
+                        "surface-container-high": "#2a2a2a",
+                        "surface-container-highest": "#353535",
+                        "on-secondary-container": "#ffe7e1",
+                        "on-error": "#690005",
+                        "tertiary": "#c6f7ff",
+                        "primary-fixed": "#ffe08b",
+                        "on-background": "#e2e2e2",
+                        "on-surface": "#e2e2e2",
+                        "on-tertiary-fixed-variant": "#004f57",
+                        "outline-variant": "#4e4632",
+                        "on-primary-fixed-variant": "#584400",
+                        "background": "#131313",
+                        "primary-fixed-dim": "#f1c100",
+                        "surface-variant": "#353535",
+                        "on-primary-fixed": "#241a00",
+                        "inverse-primary": "#745b00",
+                        "primary-container": "#ffcc01",
+                        "surface-bright": "#393939",
+                        "error-container": "#93000a",
+                        "surface-tint": "#f1c100",
+                        "surface-container-lowest": "#0e0e0e",
+                        "on-secondary-fixed-variant": "#872000",
+                        "surface-container-low": "#1b1b1b",
+                        "on-tertiary-container": "#00646e",
+                        "on-primary-container": "#6f5700",
+                        "outline": "#9a9078",
+                        "secondary-container": "#c73401",
+                        "surface-container": "#1f1f1f",
+                        "on-secondary": "#601400",
+                        "inverse-surface": "#e2e2e2",
+                        "secondary-fixed": "#ffdbd1",
+                        "on-surface-variant": "#d2c5ab",
+                        "tertiary-fixed-dim": "#00daf0"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "fontFamily": {
+                        "headline": ["Space Grotesk"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #131313;
+        }
+        .glass-panel {
+            background: rgba(53, 53, 53, 0.6);
+            backdrop-filter: blur(20px);
+        }
+    </style>
+</head>
+<body class="bg-background text-on-background min-h-screen flex">
+<!-- SideNavBar -->
+<aside class="h-screen w-64 fixed left-0 top-0 bg-[#131313] border-r border-white/5 flex flex-col py-8 z-50">
+<div class="px-6 mb-10">
+<h1 class="text-lg font-black text-white font-headline">Kinetic Precision</h1>
+<p class="text-[10px] uppercase tracking-[0.2em] text-white/40 mt-1">Cluster v22.8</p>
+</div>
+<nav class="flex-1 space-y-1">
+<a class="flex items-center px-6 py-3 text-white/40 hover:text-white/80 hover:bg-white/5 transition-all duration-300" href="#">
+<span class="material-symbols-outlined mr-3">dns</span>
+<span class="font-medium text-sm">Clusters</span>
+</a>
+<a class="flex items-center px-6 py-3 text-white/40 hover:text-white/80 hover:bg-white/5 transition-all duration-300" href="#">
+<span class="material-symbols-outlined mr-3">terminal</span>
+<span class="font-medium text-sm">Queries</span>
+</a>
+<!-- Active State: Users & RBAC -->
+<a class="flex items-center px-6 py-3 bg-[#ffcc01]/10 text-[#ffcc01] font-bold border-r-4 border-[#ffcc01] transition-all duration-300" href="#">
+<span class="material-symbols-outlined mr-3">security</span>
+<span class="font-medium text-sm">Users &amp; RBAC</span>
+</a>
+<a class="flex items-center px-6 py-3 text-white/40 hover:text-white/80 hover:bg-white/5 transition-all duration-300" href="#">
+<span class="material-symbols-outlined mr-3">book</span>
+<span class="font-medium text-sm">Dictionary</span>
+</a>
+<a class="flex items-center px-6 py-3 text-white/40 hover:text-white/80 hover:bg-white/5 transition-all duration-300" href="#">
+<span class="material-symbols-outlined mr-3">bar_chart</span>
+<span class="font-medium text-sm">Metrics</span>
+</a>
+<a class="flex items-center px-6 py-3 text-white/40 hover:text-white/80 hover:bg-white/5 transition-all duration-300" href="#">
+<span class="material-symbols-outlined mr-3">settings</span>
+<span class="font-medium text-sm">Settings</span>
+</a>
+</nav>
+<div class="px-6 mt-auto space-y-4">
+<button class="w-full py-3 bg-primary-container text-on-primary-container font-bold rounded-md flex items-center justify-center gap-2 active:scale-95 transition-transform duration-200">
+<span class="material-symbols-outlined text-sm">add</span>
+                New Query
+            </button>
+<div class="pt-6 border-t border-white/5">
+<a class="flex items-center py-2 text-white/40 hover:text-white/80 text-xs" href="#">
+<span class="material-symbols-outlined text-sm mr-3">help_outline</span>
+                    Support
+                </a>
+<a class="flex items-center py-2 text-white/40 hover:text-white/80 text-xs" href="#">
+<span class="material-symbols-outlined text-sm mr-3">description</span>
+                    Documentation
+                </a>
+</div>
+</div>
+</aside>
+<!-- Main Canvas -->
+<main class="ml-64 flex-1 flex flex-col min-h-screen">
+<!-- TopAppBar -->
+<header class="flex items-center justify-between px-8 w-full h-16 sticky top-0 z-40 bg-[#131313]">
+<div class="flex items-center gap-8">
+<div class="font-headline tracking-wide text-xl font-bold text-[#ffcc01] uppercase tracking-widest">
+                    ClickHouse Console
+                </div>
+<div class="relative group">
+<span class="absolute left-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-white/40 text-sm">search</span>
+<input class="bg-[#1b1b1b] border-none text-white text-sm pl-10 pr-4 py-1.5 rounded-md w-64 focus:ring-1 focus:ring-[#ffcc01] transition-all" placeholder="Search roles, users, or permissions..." type="text"/>
+</div>
+</div>
+<div class="flex items-center gap-6">
+<button class="text-white/60 hover:bg-[#353535] hover:text-white p-2 rounded-full transition-colors cursor-pointer active:scale-95 duration-200">
+<span class="material-symbols-outlined">notifications</span>
+</button>
+<button class="text-white/60 hover:bg-[#353535] hover:text-white p-2 rounded-full transition-colors cursor-pointer active:scale-95 duration-200">
+<span class="material-symbols-outlined">settings</span>
+</button>
+<div class="w-8 h-8 rounded-full overflow-hidden border border-[#ffcc01]/20">
+<img alt="Administrator profile" class="w-full h-full object-cover" data-alt="close-up portrait of a professional system administrator in a dark studio setting with subtle gold backlighting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCH8GLUqj_-6idvuhZwj0Zg7mi_ghGpavtRxOahH62j_tTCiqQPUB6ke1VyeWNhfDh8qEckBpi2iGzXowJSk5BmwOU1RII1Ncq9ehX5G0Pzsb-J-Z7_W564C8wS3e2P1uYTZeSwLcUkyfy7tqXsmrY7rFHZ5yaXEdZcHgvpmUeu2VBEW6Nwxw7zAWZoQvLs9B4p0_HVO3dIgsd9RXqpEgQWW9JtqvIFndPhn_Y9-7sNftVTPFLj3XmHevaLZw0hztFYCXPCB685_pw"/>
+</div>
+</div>
+</header>
+<!-- Content Area -->
+<div class="p-8 space-y-8 flex-1">
+<!-- Header Section -->
+<div class="flex justify-between items-end">
+<div class="space-y-1">
+<h2 class="font-headline text-3xl font-bold tracking-tight text-white">Role-Based Access Control</h2>
+<p class="text-on-surface-variant/60 font-body text-sm">Define granular access policies across 14 active database nodes.</p>
+</div>
+<div class="flex gap-3">
+<button class="px-4 py-2 bg-surface-container-highest text-white text-sm font-medium rounded-md hover:bg-surface-bright transition-colors">
+                        Export Audit Log
+                    </button>
+<button class="px-4 py-2 bg-primary-container text-on-primary-container text-sm font-bold rounded-md active:scale-95 transition-transform flex items-center gap-2">
+<span class="material-symbols-outlined text-sm">add_moderator</span>
+                        Create New Role
+                    </button>
+</div>
+</div>
+<!-- Bento Grid Stats -->
+<div class="grid grid-cols-12 gap-6">
+<div class="col-span-12 md:col-span-4 bg-surface-container-low p-6 rounded-xl border-none">
+<div class="flex justify-between items-start mb-4">
+<span class="text-xs font-label uppercase tracking-widest text-on-surface-variant/50">Total Roles</span>
+<span class="material-symbols-outlined text-primary">groups</span>
+</div>
+<div class="font-headline text-4xl font-bold text-white">24</div>
+<div class="mt-2 flex items-center text-xs text-tertiary">
+<span class="material-symbols-outlined text-xs mr-1">trending_up</span>
+                        +2 created this week
+                    </div>
+</div>
+<div class="col-span-12 md:col-span-4 bg-surface-container-low p-6 rounded-xl border-none">
+<div class="flex justify-between items-start mb-4">
+<span class="text-xs font-label uppercase tracking-widest text-on-surface-variant/50">Active Users</span>
+<span class="material-symbols-outlined text-primary">person_check</span>
+</div>
+<div class="font-headline text-4xl font-bold text-white">1,482</div>
+<div class="mt-2 flex items-center text-xs text-white/40">
+<span class="w-2 h-2 rounded-full bg-green-500 mr-2"></span>
+                        98.2% health score
+                    </div>
+</div>
+<div class="col-span-12 md:col-span-4 bg-surface-container-low p-6 rounded-xl border-none">
+<div class="flex justify-between items-start mb-4">
+<span class="text-xs font-label uppercase tracking-widest text-on-surface-variant/50">Policy Violations</span>
+<span class="material-symbols-outlined text-error">gpp_maybe</span>
+</div>
+<div class="font-headline text-4xl font-bold text-white">0</div>
+<div class="mt-2 flex items-center text-xs text-error">
+<span class="material-symbols-outlined text-xs mr-1">verified_user</span>
+                        All systems secure
+                    </div>
+</div>
+</div>
+<!-- Main Management Section -->
+<div class="grid grid-cols-12 gap-8 items-start">
+<!-- Roles List (Table-like, but Kinetic Style) -->
+<div class="col-span-12 lg:col-span-7 bg-surface-container-low rounded-xl overflow-hidden">
+<div class="p-6 flex justify-between items-center bg-surface-container">
+<h3 class="font-headline font-bold text-lg">System Roles</h3>
+<div class="flex gap-2">
+<button class="p-1.5 hover:bg-surface-container-highest rounded transition-colors">
+<span class="material-symbols-outlined text-sm">filter_list</span>
+</button>
+</div>
+</div>
+<div class="divide-y divide-white/5">
+<!-- Role Item -->
+<div class="p-6 flex items-center justify-between hover:bg-surface-container-lowest transition-colors cursor-pointer group">
+<div class="flex items-center gap-4">
+<div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
+<span class="material-symbols-outlined text-primary">admin_panel_settings</span>
+</div>
+<div>
+<h4 class="font-medium text-white group-hover:text-primary transition-colors">ClusterAdmin</h4>
+<p class="text-xs text-white/40 font-label">Full administrative access to all databases</p>
+</div>
+</div>
+<div class="flex flex-col items-end gap-2">
+<div class="flex gap-1">
+<span class="px-2 py-0.5 bg-secondary-container text-[10px] font-bold rounded uppercase tracking-tighter">Read/Write</span>
+<span class="px-2 py-0.5 bg-surface-container-highest text-[10px] font-medium rounded uppercase tracking-tighter">8 Users</span>
+</div>
+<span class="text-[10px] text-white/20 uppercase tracking-widest">Modified 2h ago</span>
+</div>
+</div>
+<!-- Role Item -->
+<div class="p-6 flex items-center justify-between hover:bg-surface-container-lowest transition-colors cursor-pointer group bg-surface-container-highest/20">
+<div class="flex items-center gap-4">
+<div class="w-10 h-10 bg-white/5 rounded-lg flex items-center justify-center">
+<span class="material-symbols-outlined text-white/40">visibility</span>
+</div>
+<div>
+<h4 class="font-medium text-white group-hover:text-primary transition-colors">ReadOnly_Analytics</h4>
+<p class="text-xs text-white/40 font-label">SELECT access to telemetry_db only</p>
+</div>
+</div>
+<div class="flex flex-col items-end gap-2">
+<div class="flex gap-1">
+<span class="px-2 py-0.5 bg-surface-container-highest text-[10px] font-bold rounded uppercase tracking-tighter">Read Only</span>
+<span class="px-2 py-0.5 bg-surface-container-highest text-[10px] font-medium rounded uppercase tracking-tighter">142 Users</span>
+</div>
+<span class="text-[10px] text-white/20 uppercase tracking-widest">Modified 3d ago</span>
+</div>
+</div>
+<!-- Role Item -->
+<div class="p-6 flex items-center justify-between hover:bg-surface-container-lowest transition-colors cursor-pointer group">
+<div class="flex items-center gap-4">
+<div class="w-10 h-10 bg-tertiary/10 rounded-lg flex items-center justify-center">
+<span class="material-symbols-outlined text-tertiary-container">database</span>
+</div>
+<div>
+<h4 class="font-medium text-white group-hover:text-primary transition-colors">DataArchitect</h4>
+<p class="text-xs text-white/40 font-label">ALTER, CREATE, and DROP table schema</p>
+</div>
+</div>
+<div class="flex flex-col items-end gap-2">
+<div class="flex gap-1">
+<span class="px-2 py-0.5 bg-surface-container-highest text-[10px] font-bold rounded uppercase tracking-tighter">Schema Mod</span>
+<span class="px-2 py-0.5 bg-surface-container-highest text-[10px] font-medium rounded uppercase tracking-tighter">4 Users</span>
+</div>
+<span class="text-[10px] text-white/20 uppercase tracking-widest">Modified 1w ago</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Permission Detail Panel -->
+<div class="col-span-12 lg:col-span-5 space-y-6">
+<div class="glass-panel p-8 rounded-xl border border-white/5 relative overflow-hidden">
+<!-- Decorative glow -->
+<div class="absolute -top-24 -right-24 w-48 h-48 bg-primary/10 blur-[100px] rounded-full"></div>
+<div class="relative">
+<div class="flex items-center justify-between mb-8">
+<div>
+<div class="text-[10px] font-label uppercase tracking-widest text-primary mb-1">Active View</div>
+<h3 class="font-headline text-2xl font-bold">ClusterAdmin</h3>
+</div>
+<button class="p-2 bg-surface-container-highest rounded-full hover:bg-primary hover:text-on-primary transition-colors">
+<span class="material-symbols-outlined">edit</span>
+</button>
+</div>
+<div class="space-y-6">
+<div>
+<div class="text-xs font-label text-white/40 uppercase tracking-wider mb-3">Database Permissions</div>
+<div class="space-y-3">
+<div class="flex items-center justify-between p-3 bg-white/5 rounded-md">
+<span class="text-sm font-medium">system.*</span>
+<div class="flex gap-1">
+<span class="px-2 py-1 bg-primary-container text-on-primary-container text-[9px] font-black rounded uppercase">SELECT</span>
+<span class="px-2 py-1 bg-primary-container text-on-primary-container text-[9px] font-black rounded uppercase">SHOW</span>
+</div>
+</div>
+<div class="flex items-center justify-between p-3 bg-white/5 rounded-md">
+<span class="text-sm font-medium">production_db.*</span>
+<div class="flex gap-1">
+<span class="px-2 py-1 bg-primary-container text-on-primary-container text-[9px] font-black rounded uppercase">ALL</span>
+</div>
+</div>
+</div>
+</div>
+<div>
+<div class="text-xs font-label text-white/40 uppercase tracking-wider mb-3">Settings &amp; Profiles</div>
+<div class="flex flex-wrap gap-2">
+<span class="px-3 py-1 bg-surface-container-highest text-white/80 text-xs rounded-full border border-white/5">Max Execution Time: 3000s</span>
+<span class="px-3 py-1 bg-surface-container-highest text-white/80 text-xs rounded-full border border-white/5">ReadOnly: 0</span>
+<span class="px-3 py-1 bg-surface-container-highest text-white/80 text-xs rounded-full border border-white/5">Memory Limit: 10GB</span>
+</div>
+</div>
+<div class="pt-6 border-t border-white/5 flex gap-4">
+<button class="flex-1 py-3 bg-error/10 text-error text-sm font-bold rounded-md border border-error/20 hover:bg-error hover:text-on-error transition-all duration-300">
+                                        Revoke Access
+                                    </button>
+<button class="flex-1 py-3 bg-surface-container-highest text-white text-sm font-bold rounded-md hover:bg-surface-bright transition-all">
+                                        Duplicate Role
+                                    </button>
+</div>
+</div>
+</div>
+</div>
+<!-- Usage Analytics Mini Card -->
+<div class="bg-surface-container-low p-6 rounded-xl overflow-hidden relative group cursor-pointer">
+<div class="absolute inset-0 bg-gradient-to-r from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
+<div class="flex items-center gap-4 relative">
+<div class="w-12 h-12 bg-[#1b1b1b] rounded-lg flex items-center justify-center">
+<span class="material-symbols-outlined text-tertiary">query_stats</span>
+</div>
+<div>
+<h5 class="text-sm font-bold text-white">Access Pattern Analysis</h5>
+<p class="text-xs text-white/40">Role frequently uses high-compute JOIN operations on `logs_v2`</p>
+</div>
+<span class="material-symbols-outlined ml-auto text-white/20 group-hover:text-primary transition-colors">arrow_forward_ios</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Audit Trail Section -->
+<section class="mt-12 space-y-6">
+<div class="flex items-center justify-between">
+<h3 class="font-headline text-xl font-bold">Recent RBAC Changes</h3>
+<a class="text-primary text-xs font-label uppercase tracking-widest hover:underline" href="#">View Full Logs</a>
+</div>
+<div class="bg-surface-container-low rounded-xl overflow-hidden">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-bright/10 text-on-surface-variant/40 font-label text-[10px] uppercase tracking-[0.2em]">
+<th class="px-6 py-4 font-semibold">Timestamp</th>
+<th class="px-6 py-4 font-semibold">User</th>
+<th class="px-6 py-4 font-semibold">Action</th>
+<th class="px-6 py-4 font-semibold">Entity</th>
+<th class="px-6 py-4 font-semibold">IP Address</th>
+<th class="px-6 py-4 font-semibold text-right">Status</th>
+</tr>
+</thead>
+<tbody class="text-sm font-body divide-y divide-white/5">
+<tr class="hover:bg-white/[0.02] transition-colors">
+<td class="px-6 py-4 text-white/60">2023-10-27 14:22:10</td>
+<td class="px-6 py-4 font-medium">admin_root</td>
+<td class="px-6 py-4 text-primary">ALTER ROLE</td>
+<td class="px-6 py-4">ReadOnly_Analytics</td>
+<td class="px-6 py-4 text-white/40">192.168.1.104</td>
+<td class="px-6 py-4 text-right">
+<span class="px-2 py-0.5 bg-green-500/10 text-green-400 text-[10px] font-bold rounded">SUCCESS</span>
+</td>
+</tr>
+<tr class="hover:bg-white/[0.02] transition-colors bg-white/[0.01]">
+<td class="px-6 py-4 text-white/60">2023-10-27 12:05:48</td>
+<td class="px-6 py-4 font-medium">sec_audit</td>
+<td class="px-6 py-4 text-tertiary">CREATE ROLE</td>
+<td class="px-6 py-4">Internal_Audit_V2</td>
+<td class="px-6 py-4 text-white/40">10.0.42.18</td>
+<td class="px-6 py-4 text-right">
+<span class="px-2 py-0.5 bg-green-500/10 text-green-400 text-[10px] font-bold rounded">SUCCESS</span>
+</td>
+</tr>
+<tr class="hover:bg-white/[0.02] transition-colors">
+<td class="px-6 py-4 text-white/60">2023-10-27 09:12:33</td>
+<td class="px-6 py-4 font-medium">admin_root</td>
+<td class="px-6 py-4 text-error">REVOKE ALL</td>
+<td class="px-6 py-4">Legacy_Dev_Access</td>
+<td class="px-6 py-4 text-white/40">192.168.1.104</td>
+<td class="px-6 py-4 text-right">
+<span class="px-2 py-0.5 bg-green-500/10 text-green-400 text-[10px] font-bold rounded">SUCCESS</span>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<!-- Footer / Feedback -->
+<footer class="mt-auto px-8 py-6 flex justify-between items-center text-[10px] font-label text-white/20 uppercase tracking-widest">
+<div>ClickHouse Node Precision v22.8.14 (LTS)</div>
+<div class="flex gap-6">
+<a class="hover:text-primary transition-colors" href="#">Privacy Policy</a>
+<a class="hover:text-primary transition-colors" href="#">Terms of Service</a>
+<a class="hover:text-primary transition-colors" href="#">Status</a>
+</div>
+</footer>
+</main>
+<!-- Contextual FAB (Suppressing as per mandate on Details/Management screens, but shown here for UI completeness on "Primary Intent" of Role Creation) -->
+<button class="fixed bottom-8 right-8 w-14 h-14 bg-primary-container text-on-primary-container rounded-full shadow-2xl flex items-center justify-center hover:scale-110 active:scale-95 transition-all duration-200 z-50">
+<span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">add</span>
+</button>
+</body></html>
