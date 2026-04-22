@@ -1,0 +1,52 @@
+[project]
+name = "hoiho"
+version = "0.1.0"
+description = "hoiho backend — read-only multi-cluster ClickHouse console"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "sqlalchemy[asyncio]",
+    "psycopg[binary,pool]",
+    "alembic",
+    "pydantic",
+    "pydantic-settings",
+    "argon2-cffi",
+    "cryptography",
+    "slowapi",
+    "clickhouse-connect",
+    "sqlglot",
+    "python-multipart",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hoiho"]
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest~=8.3",
+    "pytest-asyncio",
+    "httpx",
+    "testcontainers",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+explicit_package_bases = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
