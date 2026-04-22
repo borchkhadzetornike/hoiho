@@ -60,3 +60,6 @@ data/
 # Logs
 *.log
 logs/
+
+# Scratch space for reviewer output — not a source-of-truth doc
+docs/review/
