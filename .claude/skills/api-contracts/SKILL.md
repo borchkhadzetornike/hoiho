@@ -91,7 +91,7 @@ export default defineConfig({
 Dev dependency (pin exact — breaking changes in hey-api can force regen churn):
 
 ```bash
-pnpm --filter frontend add -D -E @hey-api/openapi-ts
+pnpm --dir frontend add -D -E @hey-api/openapi-ts
 ```
 
 Regen command in `frontend/package.json`:
@@ -108,7 +108,7 @@ Usage:
 
 ```bash
 # Backend must be running at localhost:8000 first
-pnpm --filter frontend run generate-api
+pnpm --dir frontend run generate-api
 ```
 
 CI step: regenerate and fail if `frontend/src/lib/api/` drifts. That's what keeps the generated file honest.
@@ -155,5 +155,5 @@ Almost never. One exception: server-sent events or streaming endpoints that hey-
 - [ ] `uv run pytest backend/tests/api` — passes (or updated).
 - [ ] Regenerate `frontend/src/lib/api/` with the backend running at :8000.
 - [ ] Update every frontend caller (TS tells you where).
-- [ ] `pnpm --filter frontend exec tsc --noEmit` clean.
+- [ ] `pnpm --dir frontend exec tsc --noEmit` clean.
 - [ ] User-facing surface change? Note it in `docs/journal.md`.

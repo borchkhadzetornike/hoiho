@@ -6,7 +6,7 @@ A read-only ClickHouse console for teams running multiple self-hosted clusters (
 
 Say no to these without discussion:
 
-- **No writes to ClickHouse.** No `INSERT`, `ALTER`, `CREATE`, `DROP`, `UPDATE`, `DELETE`, `TRUNCATE`, `RENAME`, `ATTACH`, `DETACH`, `OPTIMIZE` — nothing that mutates a cluster.
+- **No writes to ClickHouse.** No `INSERT`, `ALTER`, `CREATE`, `DROP`, `UPDATE`, `DELETE`, `TRUNCATE`, `RENAME`, `ATTACH`, `DETACH`, `OPTIMIZE`, `KILL`, `GRANT`, `REVOKE`, `SYSTEM` — nothing that mutates a cluster.
 - **ClickHouse only.** No Postgres, no MySQL, no BigQuery as targets. (Postgres *is* hoiho's own operational store — see ADR-0001.)
 - **Multi-cluster first-class.** The backend always knows which cluster a request targets. No "default cluster" shortcuts.
 - **No RBAC management in hoiho.** We read ClickHouse users/grants, we don't create or modify them. Permission changes happen on the cluster.

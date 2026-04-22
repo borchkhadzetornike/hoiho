@@ -27,7 +27,7 @@ Two runtime images: **backend** (FastAPI + Alembic + sqlglot + clickhouse-connec
 
 ### Frontend Dockerfile (multi-stage)
 
-1. **Build stage** — `node:22-alpine` + pnpm, `pnpm install --frozen-lockfile`, `pnpm --filter frontend build`.
+1. **Build stage** — `node:22-alpine` + pnpm, `pnpm install --frozen-lockfile`, `pnpm --dir frontend build`.
 2. **Runtime stage** — `node:22-alpine` minimal, copy `.next/`, run `next start` on port 3000. (Static export would be lighter but blocks future SSR needs — keep `next start` for flexibility.)
 
 ## Environment variables
@@ -70,7 +70,7 @@ hoiho has its own state (users, sessions, clusters, audit_log). See `skills/pyth
 Four services:
 
 - **postgres** — `postgres:16-alpine`. Volume for data. Healthcheck `pg_isready`.
-- **clickhouse** — `clickhouse/clickhouse-server:24.3-alpine`. Init SQL provisions two users (`hoiho_ro` with `GRANT SELECT ON *.* TO hoiho_ro`; `hoiho_rw` with an extra `GRANT INSERT` — **only** for slice 5 negative tests, never used by hoiho itself). Small seeded demo schema. Healthcheck `SELECT 1`.
+- **clickhouse** — `clickhouse/clickhouse-server:26.3` (no `-alpine`; the 26.x line doesn't ship one). Init SQL provisions two users (`hoiho_ro` with `GRANT SELECT ON *.* TO hoiho_ro`; `hoiho_rw` with an extra `GRANT INSERT` — **only** for slice 5 negative tests, never used by hoiho itself). Small seeded demo schema. Healthcheck `SELECT 1`.
 - **backend** — built from `backend/Dockerfile`. Depends on `postgres` (condition: `service_healthy`). Exposes 8000.
 - **frontend** — built from `frontend/Dockerfile`. Depends on `backend`. Exposes 3000. Dev mode: `next dev`; `docker-compose.override.yml` (gitignored) can swap to `next dev` with bind-mounted source for hot reload.
 

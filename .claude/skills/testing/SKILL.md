@@ -94,7 +94,7 @@ from testcontainers.clickhouse import ClickHouseContainer
 
 @pytest.fixture(scope="session")
 def clickhouse():
-    with ClickHouseContainer("clickhouse/clickhouse-server:24.3") as ch:
+    with ClickHouseContainer("clickhouse/clickhouse-server:26.3") as ch:
         # seed via init SQL or client.command after start;
         # provision two users for slice 5: hoiho_ro (SELECT only) and hoiho_rw (with INSERT).
         yield ch

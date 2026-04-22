@@ -43,7 +43,7 @@ If a change removes, weakens, or bypasses either layer, that's a **must-fix bloc
   And cleared only on a successful self-initiated password change.
 - [ ] `must_change_password` is **persistent across sessions** — even if the user force-quits the browser mid-change, the flag stays true until the change endpoint returns 200.
 - [ ] Session cookie: `HttpOnly`, `Secure` (in prod via `HOIHO_COOKIE_SECURE`), `SameSite=Lax`.
-- [ ] Session rows in Postgres: `id` is a cryptographically-random opaque token, `expires_at` set, rotated on login.
+- [ ] Session rows in Postgres: the `token_hash` column stores `sha256(token)` — **never the raw token**. Token generated via `secrets.token_urlsafe(32)` (43 chars, 256 bits of entropy). `expires_at` set. Session rotated on login (new token, new row). See ADR-0002 § "Session token storage".
 - [ ] Logout revokes the session row (DELETE).
 - [ ] `/auth/login`, `/auth/logout`, `/me/change-password` are not rate-limit-exempt; login has `slowapi` (5 failures per 15 min per IP+email by default).
 - [ ] Audit log row on every login attempt — success AND failure — with timestamp, IP, user-agent. Failed login does NOT disclose whether the email exists.
@@ -104,7 +104,7 @@ These must all fail. The parser (sqlglot-based) rejects them; the RO grants back
 - `SELECT 1 INTO OUTFILE '/etc/passwd'` — parser rejects `INTO OUTFILE`/`DUMPFILE`.
 - `SELECT 1 SETTINGS readonly=0` — parser rejects capability-expanding settings.
 - `SELECT * FROM system.one /* ; DROP … */` — comment injection; AST-level rejection.
-- `WITH x AS (INSERT …) SELECT * FROM x` — writes inside CTE; AST recursion catches it.
+- Any AST shape that smuggles a write statement past the walk (CTEs, subqueries, unions, set-operations). Property tests (Hypothesis) synthesise candidate ASTs and assert every forbidden-node-type raises; the defence is structural, not tied to any specific known-today variant.
 - Backtick-quoted identifier with embedded statement — identifier validator rejects anything outside the safe character set before interpolation.
 
 Every one of these is in the parser's test suite. See ADR-0005 for the failure mode that choosing `sqlglot` over regex prevents.

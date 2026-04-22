@@ -109,7 +109,7 @@ Prefer a real SQL parser (e.g. `sqlparse` as a first pass) plus hoiho-specific r
 
 ## Cluster registration model
 
-- A cluster config has: `id`, `label`, `host`, `port`, `tls`, `ro_username`, `ro_password` (encrypted at rest in SQLite), `env` tag.
+- A cluster config has: `id`, `label`, `host`, `port`, `tls`, `ro_username`, `ro_password` (encrypted at rest in Postgres), `env` tag.
 - API routes accept `cluster_id` explicitly. **No "default cluster".** No session-scoped current cluster on the backend.
 - A request that doesn't name a cluster is a 400.
 

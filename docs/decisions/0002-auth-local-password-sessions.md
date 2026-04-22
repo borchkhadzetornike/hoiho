@@ -21,13 +21,25 @@ Rationale for specific design choices comes next.
 ## Decision
 
 - **Password hashing:** `argon2-cffi` with default params (argon2id). No custom tuning until we have evidence to change it.
-- **Sessions:** opaque random tokens stored in a `sessions` table in Postgres (FK → `users`). Cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `HOIHO_COOKIE_SECURE=true` (default in prod).
+- **Sessions:** random 32-byte tokens (`secrets.token_urlsafe(32)` → 43 chars); the `sessions` table stores `sha256(token)` in a `token_hash` column — **never the raw token**. FK → `users`. Cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `HOIHO_COOKIE_SECURE=true` (default in prod). See § "Session token storage" below.
 - **Session lifecycle:** new session row on login; DELETE on logout; `expires_at` set; `last_seen_at` updated on each authenticated request.
 - **Password policy:** minimum length 12. **No** composition rules (no required mix of upper/lower/digit/symbol). No reuse history. No expiry.
 - **Rate limit:** `slowapi`. Default `5 / 15 minutes`, keyed on `IP + email`, overridable via `HOIHO_LOGIN_RATE_LIMIT`. Failed login returns 401; over-limit returns 429. Neither response distinguishes "user doesn't exist" from "wrong password".
 - **Audit log:** every login attempt (success and failure) writes a row to `audit_log` with `event_type`, optional `actor_user_id` (null on "unknown email"), IP, user-agent, timestamp, JSONB detail.
 - **Seeding:** on startup, if `users` contains no `role='superuser'` row, insert one from `HOIHO_INITIAL_SUPERUSER_EMAIL` + `HOIHO_INITIAL_SUPERUSER_PASSWORD` with `must_change_password=true`. If those env vars are missing AND no superuser exists, the app refuses to start.
 - **Forced change:** `must_change_password=true` is set on seed and on every admin-initiated reset. It's cleared **only** on a successful `/me/change-password` call. A user with the flag set can hit `/me/change-password` and `/auth/logout`; every other authenticated route returns 403.
+
+## Session token storage (amendment, 2026-04-22)
+
+This subsection amends the "Sessions" bullet in Decision above with storage-at-rest details. Decided before slice 2's first Alembic migration so the schema lands with the right shape.
+
+- **Token shape:** generated via `secrets.token_urlsafe(32)` — 32 random bytes → 43-character URL-safe base64 string. 256 bits of entropy.
+- **At-rest storage:** the `sessions` table stores `sha256(token)` in a `token_hash` column (`BYTEA(32)` or hex `TEXT` — pick whichever is more ergonomic for the SQLAlchemy mapping). `token_hash` is **indexed and unique**. The table keeps a separate UUID `id` primary key so other tables (`audit_log`, later) can FK to it without depending on the token.
+- **Login path:** generate raw token → compute `token_hash = sha256(token)` → `INSERT INTO sessions (id, user_id, token_hash, expires_at, last_seen_at, created_at, ip, user_agent) VALUES (...)` → set the cookie to the **raw** token (never stored server-side).
+- **Request path:** session middleware reads the cookie, computes `sha256`, joins `sessions` on `token_hash`, updates `last_seen_at`. The raw token is never written to disk or log.
+- **Logout:** `DELETE FROM sessions WHERE token_hash = sha256(request_cookie_token)`.
+- **Why not keyed HMAC or a slow hash (argon2 / bcrypt):** the raw token already has 256 bits of entropy — an offline brute-force attack against `sha256(token)` isn't feasible. HMAC with a secret adds key-management surface for no security gain; a slow hash would add ~100 ms to every authenticated request for no meaningful threat reduction. Plain `sha256` is the right tool.
+- **Threat prevented:** a read-only Postgres compromise (logical replication leak, `pg_dump` exfiltration, SQLi that somehow escapes our grants, stolen backup) yields `token_hash` values — useless without the matching raw token in a browser cookie. Compared to storing raw tokens (which a dump-holder can replay directly), this is meaningful hardening at near-zero implementation cost.
 
 ## Alternatives considered
 

@@ -215,7 +215,7 @@ Forward-only. Never edit a migration after it's been applied anywhere.
 ## Async rules
 
 - Everything I/O on the hot path is async.
-- `clickhouse-connect` is sync-by-default — wrap in `asyncio.to_thread` or use its async API (verify at slice 5; fall back to threadpool if needed).
+- For ClickHouse: use `clickhouse_connect.get_async_client(...)`. `skills/clickhouse` § "Async usage" is authoritative — do **not** hand-roll an `asyncio.to_thread` wrapper.
 - Don't block the event loop with CPU work. `ProcessPoolExecutor` if you must, with a comment.
 
 ## Testing
