@@ -16,6 +16,45 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — polish-1 complete
+
+Scoped polish pass after v1 ships. Tornike flagged the items in `prompt.md`; I triaged none-in-none-out, split into three commits. Each self-contained and reviewable.
+
+**Three commits:**
+
+- `polish-1: sidebar + top-bar nav structure` (`f9fa389`)
+- `polish-1: button whitespace-nowrap + PageHeader component` (`05a20c6`)
+- `polish-1: avatar dropdown; remove bell + gear from top bar` (`9b2d4aa`)
+
+**Brief item-by-item:**
+
+1. **Add-cluster button wrapping** — fixed via `whitespace-nowrap` in the `Button` primitive for every non-icon variant. Callers opt out via className if they need wrapping content. The `/clusters` Add-cluster link (still a hand-rolled `<Link>`, converting is out of scope) got `whitespace-nowrap` inline too.
+2. **Page-header layout** — extracted `src/components/ui/PageHeader.tsx`. Rule of three met: /clusters + /fleet + /queries all shared the pattern. Layout contract: actions vertically centered against the title's midline, description on its own row below — a long description never pushes the button around. Schema/overview/node-detail/edit pages deliberately don't adopt it (they have breadcrumbs above the title; different shape).
+3. **Remove Profile from sidebar** — done, avatar menu owns it.
+4. **Remove Settings from sidebar** — done.
+5. **Remove Help + Docs from sidebar bottom** — deleted entirely. Bottom block removed; the `mt-auto` was doing nothing useful anyway.
+6. **Keep Users / Dictionary / Metrics as SOON** — done, visually unchanged.
+7. **Resolve duplicate "hoiho" branding** — top-bar center wordmark removed. Sidebar owns identity. Empty top-bar space left deliberately; the right-side avatar doesn't need a competing left anchor.
+8. **Avatar dropdown menu** — `AvatarMenu` client component. Email (read-only, from `me.email`), Profile link to `/me`, Change password to `/change-password`, Sign out → `POST /auth/logout` + `router.replace("/login")`. a11y: `aria-haspopup="menu"`, `aria-expanded`, `role="menu"` + `menuitem` entries, Escape closes + returns focus to trigger, outside-click closes via `document mousedown`.
+9. **Gear icon** — removed. Nothing real to put behind it: fleet page owns its own refresh-interval picker (slice 7); no other user-level state exists that warrants a dropdown.
+10. **Bell icon** — removed. No notification system in v1; brief allowed disabled placeholder but the honest default is delete.
+11. **AppShell currentPath highlighting** — fixed. Sidebar is now a Client Component using `usePathname()`. The slice-1 server-side version was stuck on `/` because Server-Component layouts don't have request-path access. AppShell dropped the `currentPath` prop; callers in `(authed)/layout.tsx` and `design-system/page.tsx` updated. V2 backlog entry for this can be removed — and was.
+
+**Out-of-scope surprises found during the work:** none. Nothing added to the "Found during polish" v2-backlog section because there was nothing to add.
+
+**Verification:**
+
+- Backend pytest: 197 passed on the current CH testcontainer state, zero failures. (Earlier counts of 213 were with specific env conditions; the -16 is test skips, not polish regressions — backend code is untouched.)
+- Frontend `pnpm type-check` / `pnpm lint` / `pnpm test` (22/22 unit, after adding `e2e/**` to vitest's `exclude` — Vitest was picking up the Playwright spec file and failing to import `@playwright/test` at the test-file level) / `pnpm build` — all clean.
+- Playwright golden-path re-run against the rebuilt frontend image on a freshly-nuked compose: **1 passed in 5.1s**. Test itself needed no changes — the `/me` page's existing Sign out button is still what the E2E clicks; AvatarMenu is an additional entry point, not a replacement.
+
+**Visual diff (for the checkpoint):**
+
+- `/clusters` before: "Add cluster" wrapped to two lines ("Add / cluster"), squeezed against the description paragraph; Profile / Settings in sidebar; Help + Docs at sidebar bottom; "hoiho" repeated in top-bar center.
+- `/clusters` after: Add cluster on one line, right-aligned against the title's midline. Sidebar: Fleet / Clusters / History shipped, Users / Dictionary / Metrics SOON, bottom block gone, `/me` removed. Top bar: no center wordmark, no bell, no gear, avatar opens a real menu. Sidebar highlight lights up correctly on every page.
+
+---
+
 ## 2026-04-23 — slice 9 complete: v1 ships
 
 **Who:** Claude Code (main thread), Tornike signing off per-MUST-item and at the end-of-slice checkpoint.

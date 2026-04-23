@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–9 complete — v1 ships)
+**Last updated:** 2026-04-23 (slices 0–9 complete + polish-1 shipped)
 
 ## What's done
 
@@ -76,9 +76,9 @@
 
 _(nothing — slice 3 is closed)_
 
-## v1 ships
+## v1 ships + polish-1
 
-All nine planned slices are green. Playwright golden-path E2E passes from a clean-clone compose bring-up. The README quickstart has been verified literally from `/tmp`. **Nothing left to ship for v1.**
+All nine planned slices are green. Playwright golden-path E2E passes from a clean-clone compose bring-up. The README quickstart has been verified literally from `/tmp`. A scoped **polish-1** pass ran on top of v1: Add-cluster button wrapping fixed, page-header pattern extracted to `<PageHeader>`, sidebar decluttered (Profile / Settings / Help / Docs removed; Users / Dictionary / Metrics stay as SOON), top-bar wordmark duplication removed, bell + gear removed, avatar becomes a real dropdown menu (email + Profile / Change password / Sign out), AppShell `currentPath` wiring fixed by converting Sidebar to a Client Component using `usePathname()`. See journal entry 2026-04-23 "polish-1 complete".
 
 ## v2 backlog
 
@@ -86,7 +86,6 @@ One-line what + one-line why-deferred per item — enough context that a future 
 
 - **Modal primitive for destructive actions** — `window.confirm()` is used for cluster soft-delete. Deferred because nobody has complained and the design system's Modal primitive hasn't been designed.
 - **`clickhouse-connect` 1.0.0 native async migration** — the current `get_async_client()` is a thread-pool wrapper flagged `FutureWarning`. Deferred because upstream 1.0 hasn't released yet.
-- **AppShell `currentPath` wiring** — sidebar active-state highlight is wrong on every page except `/`. Deferred: cosmetic (nav still works), fix needs middleware + `x-pathname` header or a Client-Component Sidebar.
 - **SQL-in-URL truncation fallback** — re-run via `?sql=` may silently truncate for queries above ~1500 chars on older browsers. Deferred: no concrete reproduction; switch to server-side session state if it surfaces.
 - **`_safe_close` duplication** — `hoiho/clickhouse/probe.py` carries a copy alongside the extracted one in `executor.py`. Deferred: one extra function, fold in when a third call site needs the same thing (rule-of-three).
 - **Breadcrumbs extraction** — 4 call sites now (schema L1/L2/L3 + node detail). Deferred: 15-line inlined `<nav>`s aren't painful and the abstraction isn't settled (segment count varies 2-5).
