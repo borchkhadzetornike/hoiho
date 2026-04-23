@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { QueryHistoryList } from "@/components/queries/QueryHistoryList";
 import { Card } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { listQueries } from "@/lib/api-client";
 import { resolveUser } from "@/lib/auth-server";
 
@@ -43,14 +44,14 @@ export default async function QueriesPage({
 
   return (
     <div className="mx-auto max-w-5xl">
-      <h1 className="font-headline text-3xl font-bold text-on-surface tracking-tight">
-        Query history
-      </h1>
-      <p className="mt-2 text-on-surface-variant text-sm">
-        {isSuperuser
-          ? "All queries across all users (superuser view)."
-          : "Your queries. Other users' queries aren't visible — see ADR / journal for the privacy default."}
-      </p>
+      <PageHeader
+        title="Query history"
+        description={
+          isSuperuser
+            ? "All queries across all users (superuser view)."
+            : "Your queries. Other users' queries aren't visible — see ADR / journal for the privacy default."
+        }
+      />
 
       {loadError ? (
         <Card surface="low" className="mt-8 p-6">

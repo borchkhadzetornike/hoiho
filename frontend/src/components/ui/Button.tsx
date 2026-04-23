@@ -38,6 +38,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       className={cn(
         "inline-flex items-center justify-center gap-2 transition-all duration-150",
+        // Primary actions ("Add cluster", "Create cluster", etc.) must not
+        // wrap across lines just because the parent is flex-shrinking them.
+        // `whitespace-nowrap` on every variant except icon-only is the
+        // polish-1 fix; callers can opt out via className if a button
+        // genuinely needs multi-line content.
+        !isIcon && "whitespace-nowrap",
         "disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100",
         variantClasses[variant],
         !isIcon && sizeClasses[size],

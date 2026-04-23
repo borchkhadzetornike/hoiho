@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { FleetDashboard } from "@/components/fleet/FleetDashboard";
 import { Card } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { getFleet, type FleetOut } from "@/lib/api-client";
 import { resolveUser } from "@/lib/auth-server";
 
@@ -33,13 +34,10 @@ export default async function FleetPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <h1 className="font-headline text-3xl font-bold text-on-surface tracking-tight">
-        Fleet
-      </h1>
-      <p className="mt-2 text-on-surface-variant text-sm">
-        Cross-cluster status. Per-cluster probes run concurrently with a hard
-        2s timeout — one slow cluster won&apos;t block the dashboard.
-      </p>
+      <PageHeader
+        title="Fleet"
+        description="Cross-cluster status. Per-cluster probes run concurrently with a hard 2s timeout — one slow cluster won't block the dashboard."
+      />
 
       {loadError ? (
         <Card surface="low" className="mt-8 p-6">

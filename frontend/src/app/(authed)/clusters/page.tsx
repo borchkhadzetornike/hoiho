@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Icon } from "@/lib/icon";
 import { listClusters, type ClusterOut } from "@/lib/api-client";
 import { resolveUser } from "@/lib/auth-server";
@@ -31,26 +32,21 @@ export default async function ClustersPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="font-headline text-3xl font-bold text-on-surface tracking-tight">
-            Clusters
-          </h1>
-          <p className="mt-2 text-on-surface-variant">
-            Registered ClickHouse clusters. Read-only — every credential is
-            verified by the connection probe before it lands.
-          </p>
-        </div>
-        {isSuperuser ? (
-          <Link
-            href="/clusters/new"
-            className="inline-flex items-center justify-center h-10 px-4 text-sm rounded-md bg-primary-container text-on-primary-container font-bold hover:brightness-110 active:scale-[0.98] transition-all gap-2"
-          >
-            <Icon name="add" />
-            <span>Add cluster</span>
-          </Link>
-        ) : null}
-      </div>
+      <PageHeader
+        title="Clusters"
+        description="Registered ClickHouse clusters. Read-only — every credential is verified by the connection probe before it lands."
+        actions={
+          isSuperuser ? (
+            <Link
+              href="/clusters/new"
+              className="inline-flex items-center justify-center whitespace-nowrap h-10 px-4 text-sm rounded-md bg-primary-container text-on-primary-container font-bold hover:brightness-110 active:scale-[0.98] transition-all gap-2"
+            >
+              <Icon name="add" />
+              <span>Add cluster</span>
+            </Link>
+          ) : null
+        }
+      />
 
       {loadError ? (
         <Card surface="low" className="mt-8 p-6">
