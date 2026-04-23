@@ -374,3 +374,127 @@ export async function getFleet(cookieHeader?: string): Promise<FleetOut> {
     headers: cookieHeader ? { cookie: cookieHeader } : {},
   });
 }
+
+// ---------- cluster overview (L2) ----------
+
+export type NodeRow = {
+  cluster: string;
+  shard_num: number;
+  replica_num: number;
+  host_name: string;
+  host_address: string;
+  port: number;
+  is_local: boolean;
+};
+
+export type ReplicationSummary = {
+  readonly_replicas: number;
+  queue_size: number;
+  queue_max_num_tries: number;
+  stuck_mutations: number;
+};
+
+export type ProcessRow = {
+  query_id: string;
+  user: string;
+  elapsed_sec: number;
+  initial_query_id: string | null;
+  address: string | null;
+  query: string;
+};
+
+export type ResourcesSummary = {
+  uptime_secs: number | null;
+  memory_resident_bytes: number | null;
+  load_1min: number | null;
+  disk_total_bytes: number | null;
+  disk_available_bytes: number | null;
+  queries_running: number | null;
+};
+
+export type OverviewOut = {
+  cluster_id: string;
+  cluster_name: string;
+  nodes: NodeRow[] | null;
+  nodes_error: string | null;
+  replication: ReplicationSummary | null;
+  replication_error: string | null;
+  processes: ProcessRow[] | null;
+  processes_error: string | null;
+  resources: ResourcesSummary | null;
+  resources_error: string | null;
+};
+
+export async function getClusterOverview(
+  clusterId: string,
+  cookieHeader?: string,
+): Promise<OverviewOut> {
+  return jsonFetch<OverviewOut>(`/clusters/${clusterId}/overview`, {
+    headers: cookieHeader ? { cookie: cookieHeader } : {},
+  });
+}
+
+// ---------- node detail (L3) ----------
+
+export type MergeRow = {
+  database: string;
+  table: string;
+  elapsed_sec: number;
+  progress: number;
+  num_parts: number | null;
+  bytes_read_uncompressed: number | null;
+};
+
+export type ReplicationQueueRow = {
+  type: string;
+  database: string | null;
+  table: string | null;
+  num_tries: number;
+  last_attempt_time: string | null;
+  last_exception: string | null;
+};
+
+export type ErrorRow = {
+  name: string;
+  code: number;
+  value: number;
+  last_error_time: string | null;
+  last_error_message: string | null;
+  remote: boolean;
+};
+
+export type NodeMetrics = {
+  uptime_secs: number | null;
+  memory_resident_bytes: number | null;
+  load_1min: number | null;
+  disk_total_bytes: number | null;
+  disk_available_bytes: number | null;
+};
+
+export type NodeDetailOut = {
+  cluster_id: string;
+  cluster_name: string;
+  host: string;
+  is_local_replica: boolean;
+  merges: MergeRow[] | null;
+  merges_error: string | null;
+  replication_queue: ReplicationQueueRow[] | null;
+  replication_queue_error: string | null;
+  recent_errors: ErrorRow[] | null;
+  recent_errors_error: string | null;
+  metrics: NodeMetrics | null;
+  metrics_error: string | null;
+};
+
+export async function getNodeDetail(
+  clusterId: string,
+  host: string,
+  cookieHeader?: string,
+): Promise<NodeDetailOut> {
+  return jsonFetch<NodeDetailOut>(
+    `/clusters/${clusterId}/nodes/${encodeURIComponent(host)}`,
+    {
+      headers: cookieHeader ? { cookie: cookieHeader } : {},
+    },
+  );
+}

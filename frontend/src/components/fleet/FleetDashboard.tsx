@@ -339,6 +339,13 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
 
       <div className="mt-auto flex items-center justify-end gap-3 pt-2 text-xs">
         <Link
+          href={`/clusters/${c.id}/overview`}
+          className="text-on-surface hover:text-primary-container font-bold"
+        >
+          Overview →
+        </Link>
+        <span className="text-on-surface-variant/40">·</span>
+        <Link
           href={`/clusters/${c.id}/schema`}
           className="text-on-surface-variant hover:text-on-surface"
         >

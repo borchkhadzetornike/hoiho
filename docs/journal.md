@@ -16,6 +16,51 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 8 complete: L2 cluster overview + L3 node detail
+
+**Who:** Claude Code (main thread), Tornike approving via end-of-slice checkpoint.
+**What:** Cluster overview (Level 2) and node detail (Level 3) pages + their backing endpoints. Two things worth noting up front: (1) **scope broadened** — the original phase-1 plan had slice 7 = fleet + L2 cluster detail, slice 8 = L3 node detail, but slice 7 shipped fleet-only. Slice 8 absorbed the missing L2. Status doc updated in the same commit. (2) Same panel-isolation pattern as slice 7's fleet: per-panel independent probe, per-panel error field, endpoint always returns 200 even when individual panels fail. Backend 213/213 tests, frontend 22/22, lint/tsc/build clean.
+
+**Backend — `GET /clusters/{id}/overview` (L2).** Opens one `open_readonly_client`, runs four panel helpers under `asyncio.gather` (concurrent on the same client — each helper issues its own `client.query`). Each helper returns `(value, None)` on success, `(None, scrubbed_error)` on failure. If `open_readonly_client` itself fails (cluster unreachable), the endpoint returns 200 with every panel null and the same error in each `{panel}_error` — ugly-but-honest and the frontend renders four per-panel errors. Panels:
+
+- **nodes** — `system.clusters` (cluster, shard_num, replica_num, host_name, host_address, port, is_local).
+- **replication** — `system.replicas` readonly count, `system.replication_queue` size and `max(num_tries)`, `system.mutations` stuck count (is_done=0 AND create_time older than 15 min). Four independent scalar reads inside the panel so one-signal failure doesn't blow the whole panel — just counts as 0, consistent with slice 7.
+- **processes** — `system.processes` minus hoiho's own metadata reads (explicit `NOT LIKE '%FROM system.clusters%'` etc.) so the fleet/overview polling doesn't populate its own active-queries list. Top 50 by elapsed. Query text truncated to 200 chars at the DB level.
+- **resources** — `system.asynchronous_metrics` (Uptime, MemoryResident, LoadAverage1, FilesystemMainPath{Total,Available}Bytes) + `system.metrics.Query` (running-query count).
+
+**Backend — `GET /clusters/{id}/nodes/{host}` (L3).** Hostname validated via `_HOSTNAME_RE = r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,253}$"` (RFC-1123-ish — less strict than `validate_identifier` because hostnames carry dots and dashes). Then cross-referenced against `system.clusters` for membership: unknown host → 404. The connected replica's `is_local` flag from `system.clusters` determines whether this is a local-replica view or a remote-replica view (v1 always local for standalone CH, but the flag is wired in for multi-replica v2). Panels:
+
+- **merges** — `system.merges` top 50 by elapsed.
+- **replication_queue** — top 50 by num_tries desc.
+- **recent_errors** — top 10 non-zero entries from `system.errors`.
+- **metrics** — same metric set as overview's resources panel.
+
+**Multi-replica limitation, flagged in journal and surfaced in the UI.** On a multi-replica cluster, hoiho connects to one replica (whatever `ro_url` points to). `system.merges` / `system.errors` / `system.asynchronous_metrics` are *per-server* — they report the connected server's state, not the requested host's. The L3 endpoint includes `is_local_replica: bool` so the UI can say "this is the connected replica's data" (true) vs "you asked about another replica; we're showing the connected one" (false). Real multi-replica routing (via CH's `remote()` or per-host client pools) is v2.
+
+**Hostname validation rationale.** `validate_identifier` is too strict for hostnames — it forbids `.` and `-`, which are load-bearing in FQDNs. Used a separate RFC-1123-ish regex here, then verified hostname membership against `system.clusters`. Two layers: the regex rejects malformed input at the URL boundary (400); the membership check rejects unknown-but-valid hostnames (404). Matches the schema endpoint's pattern of "validate at URL boundary, parameter-bind at DB boundary".
+
+**Frontend — `/clusters/[id]/overview`.** Server Component, `dynamic = "force-dynamic"` (matches fleet — freshness matters). Four Cards in a two-column grid at desktop widths; Nodes and Processes span two columns. Each panel renders either its data, its error (via the new `<PanelError />` helper), or a "nothing here" empty state. Breadcrumbs: Fleet / Clusters / cluster-name / Overview. Links to Schema and Query in the header.
+
+**Frontend — `/clusters/[id]/nodes/[host]`.** Same shape: Server Component, force-dynamic, four panels (Metrics / Recent errors / Active merges / Replication queue). Breadcrumbs: Fleet / Clusters / cluster-name / Overview / host. Top-of-page badge shows "connected replica" (green) or "remote replica — showing the connected replica's data" (warn) based on `is_local_replica`.
+
+**Primitives audit — one thin helper, zero primitives.** The only new file under `src/components/` is `PanelError.tsx` — a 20-line Card-fragment that renders `<Badge tone="error">` + scrubbed error text. It's used at four panels × two pages = eight sites. The rationale matches slice 6's style-only extraction: the *abstraction* is the pattern, `<PanelError>` is just a named way to say it so a future developer doesn't have to re-invent "how does a failed panel look". If slice 9 polish reveals other shared panel treatments (loading, empty-state), wrap them the same way.
+
+All four tables (nodes / processes / merges / queue / errors — five, actually) use the slice-6 `.hoiho-data-table` class. The class is now exercised by seven call sites across slices 5-8; extraction is paying off exactly as predicted in the slice-6 journal.
+
+**Fleet cards now link to Overview** as the primary drill-down (bolded "Overview →" link); Schema / Query stay as secondary links below. Cluster list row gets an Overview entry alongside Schema / Query / Edit.
+
+**Scope-broadening note, journaled honestly.** Slice 7 was supposed to cover L2 but shipped fleet-only. I didn't catch the scope miss until Tornike flagged it at the start of slice 8. Lesson: when a slice brief names *two* surfaces, verify both shipped before calling the slice done. For slices 9+, the final-checkpoint summary should explicitly enumerate what was in the brief vs what shipped, not just say "done, tests green".
+
+**Verification:**
+
+- Backend pytest **213/213** (198 + 15 slice 8). `ruff` + `mypy --strict` clean across 26 source files.
+- Frontend Vitest 22/22, `pnpm type-check` / `pnpm lint` / `pnpm build` all clean. Two new routes: `/clusters/[id]/overview`, `/clusters/[id]/nodes/[host]`.
+- Live E2E against compose CH: L2 `/overview` returns 4 populated panels (1 node, clean replication, 0 active queries after filtering, uptime/memory/load/disk all sensible); L3 `/nodes/localhost` returns 4 populated panels (0 merges, 0 queue, 5 historical errors from system.errors, metrics). `/nodes/not-a-real-host` → 404 NODE_NOT_FOUND. Frontend both pages render 200 with all expected section headings and the `hoiho-data-table` class.
+
+**Next:** slice 9 — final polish pass. Probably: Playwright golden-path E2E (login → change password → register cluster → browse schema → run query → see history → fleet → drill to node), README quickstart from clean clone, all `docs/status.md` "Open questions / follow-ups" entries, the SQL-in-URL truncation fallback if measurement demands it, and a cleaned-demo-state script for the final verification (per the slice-3 housekeeping journal note).
+
+---
+
 ## 2026-04-23 — slice 7 complete: fleet dashboard
 
 **Who:** Claude Code (main thread), Tornike approving via end-of-slice checkpoint.

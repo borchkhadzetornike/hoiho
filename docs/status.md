@@ -1,12 +1,20 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–7 complete; slice 8 next, then 9 polish)
+**Last updated:** 2026-04-23 (slices 0–8 complete; slice 9 final polish next)
 
 ## What's done
 
 - **Slice 0 — bootstrap + config realignment. ✅**
 - **Slice 1 — design foundation. ✅** Tokens, primitives (12), shell, gallery, self-hosted fonts. See journal.
 - **Slice 2 — auth spine. ✅** Local auth + sha256-hashed sessions + audit-log rate limit + forced change. See journal.
+
+- **Slice 8 — L2 cluster overview + L3 node detail. ✅**
+  - **Scope broadened** mid-session: slice 7 shipped fleet-only, so L2 (owed from the original slice-7 brief) moved into slice 8 alongside L3. Journaled.
+  - `GET /clusters/{id}/overview` — four panels concurrent under asyncio.gather: nodes (`system.clusters`), replication (`system.replicas` + `system.replication_queue` + `system.mutations`), processes (`system.processes` with hoiho meta-queries filtered out), resources (`system.asynchronous_metrics` + `system.metrics.Query`). Per-panel error fields; endpoint always 200.
+  - `GET /clusters/{id}/nodes/{host}` — four panels: merges (`system.merges`), replication_queue, recent_errors (`system.errors` top 10), metrics. Hostname regex + membership check against `system.clusters`. `is_local_replica` flag wired for v2 multi-replica routing (surfaced to UI as a badge today).
+  - Frontend `/clusters/[id]/overview` + `/clusters/[id]/nodes/[host]` — Server Components, `dynamic = "force-dynamic"`. Breadcrumbs at each level. New `<PanelError />` helper (8-call-site usage for per-panel error cards). Five hoiho-data-tables total across the two pages.
+  - Fleet cards now link to Overview as the primary drill-down; cluster list row adds Overview alongside Schema / Query / Edit.
+  - 15 backend tests including live-CH integration for both levels, hostname regex rejections, unknown-host 404, unreachable-cluster 502.
 
 - **Slice 7 — fleet dashboard. ✅**
   - `GET /fleet` — concurrent per-cluster probes via `asyncio.gather(..., return_exceptions=True)` with outer `asyncio.wait_for(HOIHO_FLEET_CLUSTER_TIMEOUT_SECS + 0.5s slack)`. One dead cluster never blocks the others; exceptions become `down` with a scrubbed error message. Endpoint always returns 200.
@@ -61,7 +69,18 @@
 
 _(nothing — slice 3 is closed)_
 
-## Next up — slice 8 (node detail), then 9 polish
+## Next up — slice 9 (final polish)
+
+Candidate scope (pre-commit to the list at slice-9 kickoff):
+
+- Playwright golden-path E2E: login → change password → register cluster → browse schema → run query → see history → fleet view → drill to overview → drill to node. Covers the happy path end-to-end without mocking.
+- README quickstart verification from clean clone: `docker compose up -d --wait && open http://localhost:3000`, seed creds from `.env.example`, forced-change flow, one example query.
+- All items currently in `Open questions / follow-ups` below — triage and clear what's clearable.
+- SQL-in-URL truncation fallback (flagged slice 4) — only if measurement shows it's needed.
+- Cleaned-demo-state script (flagged slice-3 housekeeping): scripted `docker compose down -v && up -d && seed-demo-cluster-and-a-few-queries` so the final-demo walkthrough starts from a known state.
+- AppShell `currentPath` wiring (flagged slice 2): sidebar active-state needs middleware-set header or client-component refactor.
+- `@hey-api/openapi-ts` codegen swap of hand-rolled `api-client.ts` — 8+ endpoints now, codegen pays off.
+- Tier-tone helper extraction (duplicated across cluster list + fleet cards — third usage threshold hit).
 
 Slice 9 carries two post-slice-4 follow-ups (journal 2026-04-23): (1) SQL-in-URL re-run truncation risk for queries > ~1500 chars — fallback to server-side session state if it surfaces as a real bug; (2) "cleaned demo state" story — scripted `down -v && up -d && seed` so the history view isn't full of E2E cruft for the final demo.
 
