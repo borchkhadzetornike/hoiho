@@ -1,12 +1,19 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–8 complete; slice 9 final polish next)
+**Last updated:** 2026-04-23 (slices 0–9 complete — v1 ships)
 
 ## What's done
 
 - **Slice 0 — bootstrap + config realignment. ✅**
 - **Slice 1 — design foundation. ✅** Tokens, primitives (12), shell, gallery, self-hosted fonts. See journal.
 - **Slice 2 — auth spine. ✅** Local auth + sha256-hashed sessions + audit-log rate limit + forced change. See journal.
+
+- **Slice 9 — final polish. ✅**
+  - ADR-0004 honoured: `pnpm run generate-api` now actually runs. `frontend/src/lib/api/` holds the generated SDK + types + client runtime. `frontend/src/lib/api-client.ts` rewritten as a thin wrapper delegating to the generated SDK; historic function names + `ApiError` class preserved so call sites didn't move. `scripts/patch-generated.mjs` prepends `// @ts-nocheck` to the generated runtime.
+  - Playwright 1.59 installed; `frontend/e2e/golden-path.spec.ts` covers every shipped surface in one test: login (seed) → forced change → register cluster → fleet healthy → overview 4 panels → node detail 4 panels → schema L1/L2/L3 → SELECT count(*) returns 1000 → INSERT rejected with `READ_ONLY_VIOLATION` → history shows both → logout → `/me` bounces to `/login`. 3.6s on the compose stack.
+  - `scripts/gen-keys.sh` (openssl-based, universal) + `scripts/reset-demo.sh` (down -v + seed admin + register demo-ro cluster + run a few queries).
+  - README rewritten top-to-bottom. Verified via clean-clone into `/c/temp/hoiho-clean`: one friction point found (scripts/ not yet committed), fixed, re-verified green. Ephemeral friction log at `docs/clean-clone-log.md`.
+  - Journal names the **silent cross-cutting debt** pattern (hey-api never run, Playwright never installed, README frozen) — flagged for v2 planning.
 
 - **Slice 8 — L2 cluster overview + L3 node detail. ✅**
   - **Scope broadened** mid-session: slice 7 shipped fleet-only, so L2 (owed from the original slice-7 brief) moved into slice 8 alongside L3. Journaled.
@@ -69,20 +76,25 @@
 
 _(nothing — slice 3 is closed)_
 
-## Next up — slice 9 (final polish)
+## v1 ships
 
-Candidate scope (pre-commit to the list at slice-9 kickoff):
+All nine planned slices are green. Playwright golden-path E2E passes from a clean-clone compose bring-up. The README quickstart has been verified literally from `/tmp`. **Nothing left to ship for v1.**
 
-- Playwright golden-path E2E: login → change password → register cluster → browse schema → run query → see history → fleet view → drill to overview → drill to node. Covers the happy path end-to-end without mocking.
-- README quickstart verification from clean clone: `docker compose up -d --wait && open http://localhost:3000`, seed creds from `.env.example`, forced-change flow, one example query.
-- All items currently in `Open questions / follow-ups` below — triage and clear what's clearable.
-- SQL-in-URL truncation fallback (flagged slice 4) — only if measurement shows it's needed.
-- Cleaned-demo-state script (flagged slice-3 housekeeping): scripted `docker compose down -v && up -d && seed-demo-cluster-and-a-few-queries` so the final-demo walkthrough starts from a known state.
-- AppShell `currentPath` wiring (flagged slice 2): sidebar active-state needs middleware-set header or client-component refactor.
-- `@hey-api/openapi-ts` codegen swap of hand-rolled `api-client.ts` — 8+ endpoints now, codegen pays off.
-- Tier-tone helper extraction (duplicated across cluster list + fleet cards — third usage threshold hit).
+## v2 backlog
 
-Slice 9 carries two post-slice-4 follow-ups (journal 2026-04-23): (1) SQL-in-URL re-run truncation risk for queries > ~1500 chars — fallback to server-side session state if it surfaces as a real bug; (2) "cleaned demo state" story — scripted `down -v && up -d && seed` so the history view isn't full of E2E cruft for the final demo.
+One-line what + one-line why-deferred per item — enough context that a future session can pick any of them up without re-deriving the reasoning.
+
+- **Modal primitive for destructive actions** — `window.confirm()` is used for cluster soft-delete. Deferred because nobody has complained and the design system's Modal primitive hasn't been designed.
+- **`clickhouse-connect` 1.0.0 native async migration** — the current `get_async_client()` is a thread-pool wrapper flagged `FutureWarning`. Deferred because upstream 1.0 hasn't released yet.
+- **AppShell `currentPath` wiring** — sidebar active-state highlight is wrong on every page except `/`. Deferred: cosmetic (nav still works), fix needs middleware + `x-pathname` header or a Client-Component Sidebar.
+- **SQL-in-URL truncation fallback** — re-run via `?sql=` may silently truncate for queries above ~1500 chars on older browsers. Deferred: no concrete reproduction; switch to server-side session state if it surfaces.
+- **`_safe_close` duplication** — `hoiho/clickhouse/probe.py` carries a copy alongside the extracted one in `executor.py`. Deferred: one extra function, fold in when a third call site needs the same thing (rule-of-three).
+- **Breadcrumbs extraction** — 4 call sites now (schema L1/L2/L3 + node detail). Deferred: 15-line inlined `<nav>`s aren't painful and the abstraction isn't settled (segment count varies 2-5).
+- **Tier-tone helper** — 2 call sites (cluster list, fleet cards). Deferred: rule-of-three not hit after slice-8 recount.
+- **`hoiho-data-table` as a component** — 7 class usages across slices 5-8. Deferred until a sort/row-click need reveals the real shared behaviour; the CSS class stays regardless.
+- **hey-api runtime `exactOptionalPropertyTypes` compatibility** — `core/*.gen.ts` needs `// @ts-nocheck` via `scripts/patch-generated.mjs`. Deferred: pinned upstream; drop the pragma when the runtime is strict-clean.
+- **`skills/project-memory`: brief-vs-shipped enumeration at checkpoint** — lesson from slice 7/8 scope miss. Deferred per Tornike's slice-9 triage: add after slice 9.
+- **Maintenance-slice pattern** — an explicit owner-slice for cross-cutting concerns (CI, codegen, docs, test tooling) so they don't accumulate as silent debt. Deferred: flagged in slice-9 journal as the v2 planning takeaway. Not a code change.
 
 ### Slice 6-8 substitutions for SHOW / EXPLAIN (ADR-0008)
 
@@ -100,10 +112,7 @@ _(nothing)_
 
 ## Open questions / follow-ups
 
-- **AppShell `currentPath` is hardcoded to `/`** in `(authed)/layout.tsx` because Server Component layouts don't natively know the request path. Sidebar active-state highlighting is therefore wrong for everything except `/`. Cosmetic, not functional. Options: middleware that sets an `x-pathname` header → `headers()` in the layout, or refactor Sidebar to a Client Component using `usePathname`. Slot for slice 6.
-- **Replace hand-rolled `src/lib/api-client.ts` with `@hey-api/openapi-ts` output** — slice 3 added 6 new endpoints, codegen is now genuinely worth the swap.
-- **Cluster page actions need a Modal primitive** — the soft-delete confirmation uses `window.confirm()`. Slot for the design system's deferred primitives list.
-- **`clickhouse-connect` 1.0.0 is provisional async** — the slice-3 probe gets a `FutureWarning` from `get_async_client` recommending the prerelease native-async branch. Tracked in slice-0 journal; revisit when 1.0 ships.
+_(none — all rolled into **v2 backlog** above.)_
 
 ## Decisions on record
 

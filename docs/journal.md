@@ -16,6 +16,34 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 9 complete: v1 ships
+
+**Who:** Claude Code (main thread), Tornike signing off per-MUST-item and at the end-of-slice checkpoint.
+**What:** Final polish — the five MUSTs from the slice-9 triage, done in the order Tornike specified. ADR-0004 finally honoured (hey-api codegen run), Playwright installed and a golden-path E2E passing end-to-end against the compose stack, README rewritten from scratch, clean-clone verification captured in a friction log, reset-demo + gen-keys scripts. `docs/status.md` now says "v1 ships"; the `Open questions / follow-ups` section is empty — all deferred items rolled into a v2 backlog with one-line what + one-line why-deferred per item.
+
+**Order and rationale (per Tornike's triage):**
+
+1. **README rewrite first** — informs what the E2E actually verifies. The old 41-line README was pre-slice-1 (OIDC as v1, SQLite as state, Next.js 15 + shadcn/ui + TanStack Query, "not yet scaffolded"). The new one documents what actually shipped: 4-service compose, local auth, forced-change, the full feature walkthrough across slices 2-8, troubleshooting.
+2. **hey-api codegen swap second** — touched every data-fetch call site in the frontend; the E2E should target the real generated client, not the old hand-rolled one. `pnpm run generate-api` now really runs; `src/lib/api-client.ts` is a thin wrapper over the generated SDK that preserves historic function names and the `ApiError` class. `scripts/patch-generated.mjs` prepends `// @ts-nocheck` to the generated runtime (hey-api isn't `exactOptionalPropertyTypes`-clean yet; auto-run via `generate-api` script). Component prop types widened to `T | null | undefined` where generated Pydantic-with-default fields come out optional.
+3. **Playwright install + golden-path E2E** — `@playwright/test` 1.59, `playwright.config.ts`, one test in `frontend/e2e/golden-path.spec.ts`. Covers login (seed) → forced change → register cluster → fleet healthy → overview 4 panels → node detail 4 panels → schema L1/L2/L3 → SELECT count(*) returns 1000 → INSERT rejected with `READ_ONLY_VIOLATION` → history shows both runs → logout → `/me` bounces to `/login`. **3.6s end-to-end.** Real assertions throughout — no "click through and pass". Prerequisite: fresh compose (documented in test docstring).
+4. **Clean-clone verification** — `git clone` into `/c/temp/hoiho-clean`, followed the README literally. Two friction points on first pass: `scripts/gen-keys.sh` wasn't committed yet (I'd written it but working-tree-only), and Playwright `test-results/` needed gitignoring. Both fixed in the slice-9 commit. Re-clone + re-verify: green. **Friction log at `docs/clean-clone-log.md`** (ephemeral artifact per the brief — left in-tree to prove the exercise happened; safe to delete later).
+5. **Cleaned-demo-state script** — `scripts/reset-demo.sh` for humans prepping a walkthrough: down -v + up --wait + forced-change admin pw to `demo-password-1234` + register `demo-ro` against compose CH + run 3 illustrative SELECTs + 1 rejected INSERT so history has content. Idempotent. `scripts/gen-keys.sh` as a companion: openssl-based (universal, no Python/Node/cryptography dependency), refuses to overwrite an existing `.env` because rotating `HOIHO_DB_ENCRYPTION_KEY` invalidates stored cluster credentials.
+
+**ESLint / tsc containment for generated code.** `src/lib/api/core/**` and `src/lib/api/client/**` excluded from the root tsconfig; `src/lib/api/**` ignored by ESLint. The leaf files `sdk.gen.ts` / `types.gen.ts` / `client.gen.ts` stay type-checked — they're what our wrapper imports and what downstream components see.
+
+**What the v2 backlog now holds.** Eleven items, each a one-liner. Modal primitive (window.confirm works), clickhouse-connect 1.0 native async (upstream not released), AppShell `currentPath` wiring (cosmetic), tier-tone helper (rule-of-three not met after recount), hoiho-data-table as a component (wait for real shared behaviour), hey-api runtime strict-typing (pinned upstream), `skills/project-memory` brief-vs-shipped lesson (do after slice 9 — this is "after"), maintenance-slice pattern (the v2 planning takeaway), plus three minor flags (SQL-in-URL truncation, `_safe_close` duplication, Breadcrumbs extraction). All in `docs/status.md` § v2 backlog.
+
+**Verification at end-of-slice:**
+
+- Backend pytest 213/213 untouched.
+- Frontend `pnpm type-check` / `pnpm lint` / `pnpm test` (22/22) / `pnpm build` all green after the hey-api migration.
+- Playwright: **1 passed in 3.6s** (first try on the clean-clone stack; 4.9s on the second run against origin post-commit).
+- Clean-clone walkthrough from `/c/temp/hoiho-clean`: `./scripts/gen-keys.sh` → `docker compose up -d --wait` → `/healthz 200` → seed login → `/me shows must_change_password=true` → Playwright E2E green. Zero context required past the README.
+
+**Deliverables for the final checkpoint (per the brief):** clean-clone-log (in `docs/`), Playwright test file (`frontend/e2e/golden-path.spec.ts`), `git log --oneline` for slice 9 (shown at checkpoint).
+
+---
+
 ## 2026-04-23 — slice 9 opening: silent cross-cutting debt (lesson for v2 planning)
 
 Slice 9's triage surfaced three things that nobody owned and nobody caught:
