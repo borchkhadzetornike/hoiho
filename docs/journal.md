@@ -16,6 +16,18 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — housekeeping after slice 3 E2E: surprise-DB-state lesson
+
+**What happened.** During slice-3 E2E verification, the admin login with the documented seed password (`change-me-please-12plus`) failed with `INVALID_CREDENTIALS`. The DB volume had been preserved across the rebuild, so the admin row still carried whatever password the slice-2 E2E ended with — not the seed value documented in `.env`. To get the E2E unblocked I generated an argon2 hash for `e2e-slice-3-temp-pw` and wrote it directly into `users.password_hash` via `psql`. The E2E then ran clean.
+
+**Why it matters.** `e2e-slice-3-temp-pw` was a known plaintext that lived in the running DB, in shell scrollback, and in the conversation transcript for the rest of the session. A `docker compose down -v` would have given a clean seed state with the documented seed password and zero ambiguity about what was active. Instead I patched around surprise state, and the working "fix" left a known-plaintext credential in the running container until the next session noticed.
+
+**Lesson.** Future-slice E2Es start with `docker compose down -v && docker compose up -d --wait` as the **first move**, not a SQL reset on whatever password the previous E2E happened to leave behind. The runbook is `docs/runbooks/dev-reset.md` (added in this same housekeeping commit).
+
+**Done now (before slice 5 starts).** Volume nuked, fresh stack up, admin row reseeded as `must_change_password=true / last_login_at NULL`, 0 clusters, 0 audit rows. Tornike will log in via the seed flow and set a real admin password through the UI — no shell-shaped passwords surviving into slice 5.
+
+---
+
 ## 2026-04-23 — slice 3 complete: cluster management
 
 **Who:** Claude Code (main thread), Tornike approving via mid-slice Fernet checkpoint + end-of-slice review.
