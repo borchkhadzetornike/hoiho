@@ -6,6 +6,7 @@ import { startTransition, useCallback, useEffect, useState } from "react";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";
+import { cn } from "@/lib/cn";
 import {
   ApiError,
   type FleetClusterOut,
@@ -132,16 +133,7 @@ export function FleetDashboard({ initial }: FleetDashboardProps) {
         error={error}
       />
       <SummaryTile fleet={fleet} />
-      <ul
-        className="grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
-        aria-label="clusters"
-      >
-        {fleet.clusters.map((c) => (
-          <li key={c.id}>
-            <ClusterCard c={c} />
-          </li>
-        ))}
-      </ul>
+      <ClusterSections clusters={fleet.clusters} />
       {fleet.clusters.length === 0 ? (
         <Card surface="low" className="p-10 text-center">
           <p className="text-on-surface">No active clusters registered.</p>
@@ -268,27 +260,116 @@ function StatCell({
   );
 }
 
+// ---------- env grouping ----------
+
+// Render order: prod first (visually heaviest), then staging, then dev,
+// then any custom tier in alphabetical order. Empty groups are skipped.
+// If everything is in a single group, we render without headings so the
+// grouping doesn't draw attention to something that isn't there.
+const TIER_ORDER: Record<string, number> = { prod: 0, staging: 1, dev: 2 };
+
+function ClusterSections({ clusters }: { clusters: FleetClusterOut[] }) {
+  const groups = groupByTier(clusters);
+
+  if (groups.length === 0) return null;
+
+  // Single-group: render a flat grid without headings (grouping would
+  // just add noise).
+  if (groups.length === 1) {
+    return (
+      <ul
+        className="grid gap-3 grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
+        aria-label="clusters"
+      >
+        {groups[0]!.clusters.map((c) => (
+          <li key={c.id}>
+            <ClusterCard c={c} />
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6" aria-label="clusters">
+      {groups.map((g) => (
+        <section key={g.tier} aria-label={g.tier}>
+          <h2 className="text-xs uppercase tracking-widest text-on-surface-variant mb-2">
+            {g.tier}
+            <span className="ml-2 text-on-surface-variant/50">
+              · {g.clusters.length}
+            </span>
+          </h2>
+          <ul className="grid gap-3 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+            {g.clusters.map((c) => (
+              <li key={c.id}>
+                <ClusterCard c={c} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function groupByTier(
+  clusters: FleetClusterOut[],
+): { tier: string; clusters: FleetClusterOut[] }[] {
+  const buckets = new Map<string, FleetClusterOut[]>();
+  for (const c of clusters) {
+    const existing = buckets.get(c.tier);
+    if (existing) {
+      existing.push(c);
+    } else {
+      buckets.set(c.tier, [c]);
+    }
+  }
+  return [...buckets.entries()]
+    .map(([tier, clusters]) => ({ tier, clusters }))
+    .sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.tier.localeCompare(b.tier));
+}
+
+function tierRank(tier: string): number {
+  // Unknown tiers sort after the canonical three, alphabetically among
+  // themselves (Infinity means equal; the tie-breaker above falls back
+  // to localeCompare).
+  return TIER_ORDER[tier] ?? Number.POSITIVE_INFINITY;
+}
+
+// ---------- card ----------
+
 function ClusterCard({ c }: { c: FleetClusterOut }) {
   const tone: StatusTone = statusToTone(c.status);
 
   return (
-    <Card surface="low" className="p-5 flex flex-col gap-3 h-full">
+    <Card
+      surface="low"
+      className={cn(
+        "p-4 flex flex-col gap-2 h-full",
+        cardStatusTint(c.status),
+      )}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <StatusDot tone={tone} label={`${c.name} ${c.status}`} />
-            <span className="font-headline text-lg font-bold text-on-surface truncate">
+            <span className="font-headline text-base font-bold text-on-surface truncate">
               {c.name}
             </span>
             <Badge tone={tierTone(c.tier)}>{c.tier}</Badge>
           </div>
-          <p className="mt-1 text-xs text-on-surface-variant truncate">{c.ro_url}</p>
+          <p className="mt-0.5 text-xs text-on-surface-variant truncate">
+            {c.ro_url}
+          </p>
         </div>
         <Badge tone={statusBadgeTone(c.status)}>{c.status}</Badge>
       </div>
 
       {c.status === "down" && c.error ? (
-        <p className="text-xs text-error font-mono break-words">{c.error}</p>
+        <p className="text-xs text-error font-mono break-words line-clamp-2">
+          {c.error}
+        </p>
       ) : null}
 
       {c.status === "degraded" && (c.reasons ?? []).length > 0 ? (
@@ -300,46 +381,33 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
       ) : null}
 
       {c.status !== "down" ? (
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-          <dt className="text-on-surface-variant">Probe</dt>
-          <dd className="text-on-surface font-mono text-right">
-            {c.checks.probe_ms !== null && c.checks.probe_ms !== undefined
-              ? `${c.checks.probe_ms} ms`
-              : "—"}
-          </dd>
-
-          <dt className="text-on-surface-variant">RO replicas</dt>
-          <dd
-            className={`font-mono text-right ${
-              (c.checks.replicas_readonly ?? 0) > 0 ? "text-status-warn" : "text-on-surface"
-            }`}
-          >
-            {c.checks.replicas_readonly ?? 0}
-          </dd>
-
-          <dt className="text-on-surface-variant">Queue retries</dt>
-          <dd
-            className={`font-mono text-right ${
-              (c.checks.queue_max_num_tries ?? 0) >= 10
-                ? "text-status-warn"
-                : "text-on-surface"
-            }`}
-          >
-            {c.checks.queue_max_num_tries ?? 0}
-          </dd>
-
-          <dt className="text-on-surface-variant">Stuck mutations</dt>
-          <dd
-            className={`font-mono text-right ${
-              (c.checks.mutations_stuck ?? 0) > 0 ? "text-status-warn" : "text-on-surface"
-            }`}
-          >
-            {c.checks.mutations_stuck ?? 0}
-          </dd>
-        </dl>
+        // Metrics in a 2x2 grid, dense gaps. Each cell is label (small,
+        // muted) over value (bold, right-aligned). Half the vertical
+        // height of the previous 4-row dl list.
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+          <MetricCell
+            label="Probe"
+            value={formatProbe(c.checks.probe_ms)}
+          />
+          <MetricCell
+            label="RO replicas"
+            value={String(c.checks.replicas_readonly ?? 0)}
+            warn={(c.checks.replicas_readonly ?? 0) > 0}
+          />
+          <MetricCell
+            label="Queue retries"
+            value={String(c.checks.queue_max_num_tries ?? 0)}
+            warn={(c.checks.queue_max_num_tries ?? 0) >= 10}
+          />
+          <MetricCell
+            label="Stuck muts"
+            value={String(c.checks.mutations_stuck ?? 0)}
+            warn={(c.checks.mutations_stuck ?? 0) > 0}
+          />
+        </div>
       ) : null}
 
-      <div className="mt-auto flex items-center justify-end gap-3 pt-2 text-xs">
+      <div className="mt-auto flex items-center justify-end gap-3 pt-1 text-xs">
         <Link
           href={`/clusters/${c.id}/overview`}
           className="text-on-surface hover:text-primary-container font-bold"
@@ -362,6 +430,51 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
       </div>
     </Card>
   );
+}
+
+function MetricCell({
+  label,
+  value,
+  warn = false,
+}: {
+  label: string;
+  value: string;
+  warn?: boolean;
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-2">
+      <span className="text-on-surface-variant">{label}</span>
+      <span
+        className={cn(
+          "font-mono tabular-nums",
+          warn ? "text-status-warn" : "text-on-surface",
+        )}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function formatProbe(probeMs: number | null | undefined): string {
+  if (probeMs === null || probeMs === undefined) return "—";
+  return `${probeMs} ms`;
+}
+
+/**
+ * Status-based visual hierarchy: problem clusters visually dominate so a
+ * 20-card fleet list surfaces the one degraded cluster at a glance. Uses
+ * token colours only (status-warn, error); no new palette.
+ */
+function cardStatusTint(status: FleetStatus): string {
+  switch (status) {
+    case "healthy":
+      return "";
+    case "degraded":
+      return "ring-1 ring-status-warn/40 bg-status-warn/5";
+    case "down":
+      return "ring-2 ring-error/50 bg-error/10";
+  }
 }
 
 function statusToTone(s: FleetStatus): StatusTone {
