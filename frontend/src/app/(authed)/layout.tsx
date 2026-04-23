@@ -17,7 +17,7 @@ export default async function AuthedLayout({ children }: { children: ReactNode }
   if (!me) redirect("/login");
 
   return (
-    <AppShell userName={me.email} currentPath="/">
+    <AppShell userName={me.email}>
       {children}
     </AppShell>
   );

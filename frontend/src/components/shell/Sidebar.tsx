@@ -1,9 +1,11 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+
 import { NavItem } from "@/components/shell/NavItem";
 import { cn } from "@/lib/cn";
 
 export interface SidebarProps {
-  /** Path of the current page; used to highlight the active nav item. */
-  currentPath?: string;
   className?: string;
 }
 
@@ -16,21 +18,26 @@ interface NavSpec {
 }
 
 /**
- * Sidebar nav. Active state is matched by exact-prefix on `currentPath`; we keep
- * "Coming soon" items visible (per slice-0 user decision) so the visual rhythm
- * of the design system isn't suddenly truncated. They render via NavItem's
- * `disabled` mode — no hover, no cursor pointer, "Soon" chip on the right.
+ * Sidebar nav. Client Component so it can use `usePathname` for the
+ * active-highlight — Next 16 Server-Component layouts don't natively
+ * know the request path, and the slice-1 server-side version was stuck
+ * on `/` everywhere (v2-backlog-promoted bug, fixed in polish-1).
+ *
+ * "Coming soon" items stay visible — visual rhythm matters; they render
+ * via NavItem's `disabled` mode (non-interactive `<div>` + Soon chip).
+ * Profile / Settings are owned by the top-bar avatar menu now, not the
+ * sidebar — Help / Docs removed entirely (empty SOON promises).
  */
-export function Sidebar({ currentPath = "/", className }: SidebarProps) {
+export function Sidebar({ className }: SidebarProps) {
+  const pathname = usePathname();
+
   const items: NavSpec[] = [
     { href: "/fleet", icon: "dashboard", label: "Fleet", status: "shipped" },
     { href: "/clusters", icon: "dns", label: "Clusters", status: "shipped" },
     { href: "/queries", icon: "history", label: "History", status: "shipped" },
-    { href: "/me", icon: "person", label: "Profile", status: "shipped" },
     { href: "/users", icon: "security", label: "Users", status: "soon" },
     { href: "/dictionary", icon: "book", label: "Dictionary", status: "soon" },
     { href: "/metrics", icon: "bar_chart", label: "Metrics", status: "soon" },
-    { href: "/settings", icon: "settings", label: "Settings", status: "soon" },
   ];
 
   return (
@@ -64,20 +71,22 @@ export function Sidebar({ currentPath = "/", className }: SidebarProps) {
               href={item.href}
               icon={item.icon}
               label={item.label}
-              active={
-                item.href === "/"
-                  ? currentPath === "/"
-                  : currentPath.startsWith(item.href)
-              }
+              active={isActive(pathname, item.href)}
             />
           ),
         )}
       </nav>
-
-      <div className="mt-auto px-3 pt-6 border-t border-outline-variant/20 flex flex-col gap-1">
-        <NavItem href="/help" icon="help_outline" label="Help" disabled />
-        <NavItem href="/docs" icon="description" label="Docs" disabled />
-      </div>
     </aside>
   );
+}
+
+/**
+ * Active iff the current path equals the nav href exactly OR is a
+ * deeper child route. Special-cases `/` as exact-only so it doesn't
+ * swallow every route.
+ */
+function isActive(pathname: string | null, href: string): boolean {
+  if (!pathname) return false;
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
 }

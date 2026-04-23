@@ -14,6 +14,10 @@ export interface TopbarProps {
 }
 
 export function Topbar({ userName, children, className }: TopbarProps) {
+  // Sidebar owns product identity; top bar deliberately doesn't repeat the
+  // "hoiho" wordmark. Left slot is free for `children` (optional per-page
+  // content) — otherwise the space lets the right-side utility controls
+  // breathe. See polish-1 journal entry for the navigation-model decision.
   return (
     <header
       className={cn(
@@ -22,12 +26,7 @@ export function Topbar({ userName, children, className }: TopbarProps) {
         className,
       )}
     >
-      <div className="flex items-center gap-8 flex-1">
-        <div className="text-xl font-bold text-primary-container uppercase tracking-widest font-headline">
-          hoiho
-        </div>
-        {children}
-      </div>
+      <div className="flex items-center gap-8 flex-1 min-w-0">{children}</div>
 
       <div className="flex items-center gap-2">
         <Button variant="icon" aria-label="Notifications">

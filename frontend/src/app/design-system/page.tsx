@@ -49,7 +49,7 @@ const radiusTokens = [
 
 export default function DesignSystemPage() {
   return (
-    <AppShell currentPath="/design-system" userName="Preview">
+    <AppShell userName="Preview">
       <div className="mx-auto max-w-5xl space-y-16">
         <header>
           <h1 className="font-headline text-4xl font-bold text-primary tracking-tight">
