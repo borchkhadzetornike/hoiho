@@ -218,3 +218,50 @@ export async function runQuery(
     body: JSON.stringify({ sql }),
   });
 }
+
+// ---------- query history ----------
+
+export type QueryRunStatus = "executed" | "rejected" | "failed";
+
+export type QueryRunOut = {
+  id: string;
+  at: string;
+  actor_user_id: string;
+  actor_email: string | null;
+  cluster_id: string | null;
+  cluster_name: string | null;
+  query_id: string | null;
+  sql: string | null;
+  sql_truncated: boolean;
+  status: QueryRunStatus;
+  duration_ms: number | null;
+  row_count: number | null;
+  truncated: boolean | null;
+  error: string | null;
+  reason: string | null;
+};
+
+export type QueryRunsOut = {
+  queries: QueryRunOut[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export async function listQueries(
+  opts: {
+    clusterId?: string | undefined;
+    limit?: number | undefined;
+    offset?: number | undefined;
+    cookieHeader?: string | undefined;
+  } = {},
+): Promise<QueryRunsOut> {
+  const params = new URLSearchParams();
+  if (opts.clusterId) params.set("cluster_id", opts.clusterId);
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts.offset !== undefined) params.set("offset", String(opts.offset));
+  const qs = params.toString();
+  return jsonFetch<QueryRunsOut>(`/queries${qs ? `?${qs}` : ""}`, {
+    headers: opts.cookieHeader ? { cookie: opts.cookieHeader } : {},
+  });
+}

@@ -16,6 +16,41 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 4 complete: query history (audit_log projection)
+
+**Who:** Claude Code (main thread), Tornike approving via end-of-slice review.
+**What:** `GET /queries` route as a projection over `audit_log`, frontend `/queries` page with paginated history + re-run flow, and the rule-of-three abstraction extracted: `audit_and_raise()` helper now owns the "write audit row → commit → raise HTTPException" sequence at all three legacy sites + every future audit-then-reject path. Backend 158/158, frontend 22/22, lint/tsc/build clean.
+
+**The abstraction.** `hoiho.auth.audit.audit_and_raise(session, *, event_type, actor_user_id, ip, user_agent, detail, status_code, code, message) -> NoReturn`. Three lines collapsed to one. Returns `NoReturn` so type-checkers know the caller can't reach past it. Retrofitted three sites in the same commit:
+
+- `api/auth.py` login → `LOGIN_FAILURE` + 401
+- `api/queries.py` query rejection → `QUERY_REJECTED` + 400
+- `api/queries.py` query failure → `QUERY_FAILED` + 502
+
+Rule of three. The pattern bit once per slice since slice 2; the abstraction is pulling its weight, not premature.
+
+**Schema, not a new table.** `audit_log` already carries every field history needs (`cluster_id`, `query_id`, `sql` truncated to 2000 chars, `row_count`, `duration_ms`, `truncated`, `error`, `reason`). Two sources of truth would drift; one source plus an index is enough at hoiho's scale. **Alembic 0003** adds the composite `ix_audit_log_event_type_at` so the read stays on a small index range scan as the table grows. No `query_runs` table.
+
+**Privacy default — regular users see only their own queries; superusers see all.** Recommendation accepted (Tornike). Enforced at the API layer: the SELECT filters on `actor_user_id == current_user.id` unless the caller is `Role.SUPERUSER`. The endpoint deliberately doesn't declare an `actor_user_id` query param, so a clever caller passing `?actor_user_id=<bob>` is silently ignored by FastAPI — pinned by `test_history_regular_user_cannot_smuggle_actor_filter_via_query_string`. Two more tests cover the headline invariant directly: alice can't see bob's `SELECT credit_card_number FROM ...`. Documented as the v1 default; team-knowledge-sharing is the right place for an explicit "shared/named queries" feature in v2, *not* a relaxation of the default filter.
+
+**Route shape.** `GET /queries?cluster_id=<uuid>&limit=50&offset=0`. Returns `{queries: QueryRunOut[], total, limit, offset}`. Each `QueryRunOut` has `id` (audit row id), `at`, `actor_user_id`, `actor_email` (LEFT JOIN — null if user hard-deleted, but soft-delete is the convention), `cluster_id`, `cluster_name`, `query_id`, `sql`, `sql_truncated`, `status: "executed"|"rejected"|"failed"`, plus the per-status fields (`duration_ms` + `row_count` + `truncated` for executed, `reason` for rejected, `error` for failed). 12 backend tests including pagination + RBAC + cluster filter + privacy invariants.
+
+**Cluster name resolution.** Initially tried to JOIN `audit_log → clusters` via `audit_log.detail->>'cluster_id'` cast to UUID. SQLAlchemy + asyncpg need an explicit cast that varies by driver and obscures the query. Switched to: collect the cluster_ids out of the result page and resolve names in one extra `SELECT id, name FROM clusters WHERE id IN (...)`. Two queries, both portable, no driver-specific casts. At history-page sizes (≤200 rows), this is cheaper than the join would have been anyway.
+
+**Frontend `/queries` page.** Server Component does the initial fetch (paginated, `cluster_id` optional via search params), Client `QueryHistoryList` renders rows + paginates via URL search-param navigation (`router.push("/queries?offset=50")`) — no client-side state for pagination, the URL is the truth. Each row collapses to a one-line summary; click to expand the full SQL into a `<pre>`. Re-run is a `<Link>` to `/clusters/[id]/query?sql=<encoded>` — the QueryRunner now accepts an `initialSql` prop and seeds the textarea, doesn't auto-execute (user reviews then clicks Run).
+
+**Sidebar:** swapped the old "Queries (Soon)" entry for the shipped `/queries` (icon: `history`).
+
+**Verification:**
+
+- Backend pytest **158/158** (was 146; +12 history). `ruff` + `mypy --strict` clean across 23 source files.
+- Frontend Vitest 22/22 (no new tests this slice; QueryHistoryList is straightforward client glue and the page is server-driven), `pnpm type-check`, `pnpm lint`, `pnpm build` all clean. New route `/queries` in build output.
+- Live E2E: ran a mix of executed / rejected queries → `GET /queries` returns 35 rows ordered newest-first, each carrying the right structured payload; `?cluster_id=` filter works; `/queries` frontend page renders the list, status badges, and Re-run link; navigating `?sql=...` to `/clusters/[id]/query` pre-fills the editor.
+
+**Next:** slice 6 (schema browser — `/clusters/[id]/databases`, `/clusters/[id]/databases/[db]/[table]`). Per ADR-0008, all schema introspection goes through `system.tables` / `system.columns`, not `SHOW`. `system.tables.create_table_query` for "what's the DDL for this table" is the substitute for SHOW CREATE TABLE.
+
+---
+
 ## 2026-04-23 — slice 5 complete: SELECT-only execution
 
 **Who:** Claude Code (main thread), Tornike approving via mid-slice parser checkpoint + end-of-slice review.

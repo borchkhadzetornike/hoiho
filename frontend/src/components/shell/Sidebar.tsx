@@ -24,9 +24,9 @@ interface NavSpec {
 export function Sidebar({ currentPath = "/", className }: SidebarProps) {
   const items: NavSpec[] = [
     { href: "/clusters", icon: "dns", label: "Clusters", status: "shipped" },
+    { href: "/queries", icon: "history", label: "History", status: "shipped" },
     { href: "/me", icon: "person", label: "Profile", status: "shipped" },
     { href: "/users", icon: "security", label: "Users", status: "soon" },
-    { href: "/queries", icon: "terminal", label: "Queries", status: "soon" },
     { href: "/dictionary", icon: "book", label: "Dictionary", status: "soon" },
     { href: "/metrics", icon: "bar_chart", label: "Metrics", status: "soon" },
     { href: "/settings", icon: "settings", label: "Settings", status: "soon" },

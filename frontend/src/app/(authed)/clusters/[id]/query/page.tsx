@@ -13,14 +13,17 @@ export const metadata = {
 
 export default async function QueryPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ sql?: string }>;
 }) {
   const me = await resolveUser();
   if (!me) redirect("/login");
   if (me.must_change_password) redirect("/change-password");
 
   const { id } = await params;
+  const { sql: initialSql } = await searchParams;
   const cookieHeader = (await cookies()).toString();
   let cluster;
   try {
@@ -64,7 +67,11 @@ export default async function QueryPage({
 
       {cluster.is_active ? (
         <div className="mt-8">
-          <QueryRunner clusterId={cluster.id} clusterName={cluster.name} />
+          <QueryRunner
+            clusterId={cluster.id}
+            clusterName={cluster.name}
+            initialSql={initialSql}
+          />
         </div>
       ) : (
         <p className="mt-8 text-sm text-on-surface-variant">

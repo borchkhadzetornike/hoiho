@@ -16,7 +16,7 @@ from hoiho.api.deps import (
     current_session_and_user,
     get_session,
 )
-from hoiho.auth.audit import count_recent_login_failures, write_audit
+from hoiho.auth.audit import audit_and_raise, count_recent_login_failures, write_audit
 from hoiho.auth.passwords import verify_password
 from hoiho.auth.sessions import SESSION_DURATION, create_session, revoke_session
 from hoiho.config import get_settings
@@ -99,21 +99,19 @@ async def login(
     )
 
     if not password_ok:
-        await write_audit(
+        # Write the failure row, commit (so the rate-limit counter sees it on
+        # the next request), and raise 401 — all via audit_and_raise, the
+        # helper that replaced three copies of this dance in slice 4.
+        await audit_and_raise(
             session,
             event_type=AuditEventType.LOGIN_FAILURE.value,
             actor_user_id=user.id if user else None,
             ip=ip,
             user_agent=user_agent,
             detail={"email": email},
-        )
-        # Commit the audit row BEFORE raising — the session dep rolls back on
-        # any exception (including HTTPException), and the failure row must
-        # persist so the rate-limit counter sees it on the next request.
-        await session.commit()
-        raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "INVALID_CREDENTIALS", "message": "Email or password incorrect."},
+            code="INVALID_CREDENTIALS",
+            message="Email or password incorrect.",
         )
 
     # From this point `user` is non-None and active (password_ok implied both).

@@ -1,12 +1,20 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–3 + 5 complete; slice 4 next, then 6-8 sequentially)
+**Last updated:** 2026-04-23 (slices 0–5 complete; slice 6 next, then 7-8 sequentially)
 
 ## What's done
 
 - **Slice 0 — bootstrap + config realignment. ✅**
 - **Slice 1 — design foundation. ✅** Tokens, primitives (12), shell, gallery, self-hosted fonts. See journal.
 - **Slice 2 — auth spine. ✅** Local auth + sha256-hashed sessions + audit-log rate limit + forced change. See journal.
+
+- **Slice 4 — query history (audit_log projection). ✅**
+  - `GET /queries?cluster_id=&limit=&offset=` projection over `audit_log` filtered to `query_*` event types. Returns `QueryRunOut` per row: id, at, actor_email, cluster_id+name, query_id, sql, sql_truncated, status (executed/rejected/failed), duration_ms / row_count / truncated / error / reason.
+  - **Privacy default:** regular users see only their own queries (`actor_user_id = self`); superusers see all. Enforced server-side; the endpoint deliberately doesn't declare an `actor_user_id` query param so a smuggled `?actor_user_id=<other>` is silently ignored.
+  - Alembic 0003 — composite `ix_audit_log_event_type_at` so the read stays on a small index range scan as audit_log grows.
+  - **Rule of three** — extracted `audit_and_raise(session, *, ..., status_code, code, message) -> NoReturn`. Helper now owns the "audit + commit + raise HTTPException" sequence at all three legacy sites (LOGIN_FAILURE, QUERY_REJECTED, QUERY_FAILED) and every future audit-then-reject path.
+  - Frontend: `/queries` page (Server Component initial fetch, Client `QueryHistoryList` paginates via URL search params). Re-run link navigates to `/clusters/[id]/query?sql=<encoded>` and the editor pre-fills via `initialSql` prop; user reviews then clicks Run.
+  - 12 backend tests including the headline privacy invariants + pagination + cluster filter.
 
 - **Slice 5 — read execution + parser. ✅**
   - `hoiho/clickhouse/parser.py` — sqlglot-based, ClickHouse dialect. Defence-in-depth: AST top-level allow-list (`Select`/`Describe`/`Union`/`Intersect`/`Except`) + descendant deny-list (Insert/Update/Delete/Create/Drop/Alter/TruncateTable/Detach/Grant/Revoke/Command) + regex on canonical SQL for SETTINGS/FORMAT/INTO OUTFILE/INTO DUMPFILE.
@@ -33,11 +41,7 @@
 
 _(nothing — slice 3 is closed)_
 
-## Next up — slice 4
-
-- **Slice 4 — query history surface.** New `query_runs` table (or denormalised projection over `audit_log` filtered to `query_*` events — the audit log already carries everything: `cluster_id`, `query_id`, `sql` truncated to 2000 chars, `row_count`, `duration_ms`, `truncated`, `error`/`reason`). `GET /clusters/{id}/queries` lists recent runs (own user; superuser sees all). Frontend `/clusters/[id]/history` page. Per-row detail (text, runtime, rows returned, error if any). Decision in slice 4: either add a dedicated `query_runs` table for fast lookups, or read directly from `audit_log` with a JSONB index. The audit log path is simpler and already populated; the table path is faster at high volumes. Probably start with audit_log + monitor.
-
-## Then — slices 6, 7, 8 sequentially
+## Next up — slice 6 (schema browser), then 7-8 sequentially
 
 ### Slice 6-8 substitutions for SHOW / EXPLAIN (ADR-0008)
 

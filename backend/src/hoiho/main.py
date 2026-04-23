@@ -101,6 +101,7 @@ app.include_router(auth_api.router)
 app.include_router(me_api.router)
 app.include_router(clusters_api.router)
 app.include_router(queries_api.router)
+app.include_router(queries_api.history_router)
 
 
 @app.exception_handler(Exception)

@@ -16,10 +16,20 @@ import {
 export interface QueryRunnerProps {
   clusterId: string;
   clusterName: string;
+  /**
+   * Initial SQL to seed the editor with. Used by the "Re-run" link from
+   * `/queries` — passes the historical SQL via `?sql=...`. Re-run does
+   * NOT auto-execute; the user reviews then clicks Run.
+   */
+  initialSql?: string | undefined;
 }
 
-export function QueryRunner({ clusterId, clusterName }: QueryRunnerProps) {
-  const [sql, setSql] = useState("SELECT 1");
+export function QueryRunner({
+  clusterId,
+  clusterName,
+  initialSql,
+}: QueryRunnerProps) {
+  const [sql, setSql] = useState(initialSql ?? "SELECT 1");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<QueryOut | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);

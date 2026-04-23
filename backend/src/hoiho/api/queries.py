@@ -15,11 +15,13 @@ human-written ad-hoc query and not enough to be a DoS-via-audit-blob.
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hoiho.api.clusters import _require_cluster
@@ -28,7 +30,7 @@ from hoiho.api.deps import (
     get_session,
     require_password_change_done,
 )
-from hoiho.auth.audit import write_audit
+from hoiho.auth.audit import audit_and_raise, write_audit
 from hoiho.clickhouse.executor import (
     DEFAULT_ROW_CAP,
     ExecutionError,
@@ -37,7 +39,7 @@ from hoiho.clickhouse.executor import (
 )
 from hoiho.clickhouse.parser import ReadOnlyViolation
 from hoiho.config import get_settings
-from hoiho.db.models import AuditEventType, User
+from hoiho.db.models import AuditEventType, AuditLog, Cluster, Role, User
 
 router = APIRouter(prefix="/clusters", tags=["queries"])
 
@@ -99,10 +101,9 @@ async def run_query(
             row_cap=DEFAULT_ROW_CAP,
         )
     except ReadOnlyViolation as exc:
-        # Parser rejection — record the audit row and return 400 with the
-        # validator's message. The message names the failing rule, never
-        # the SQL fragment (parser invariant).
-        await write_audit(
+        # Parser rejection — audit + 400. The message names the failing rule,
+        # never the SQL fragment (parser invariant).
+        await audit_and_raise(
             session,
             event_type=AuditEventType.QUERY_REJECTED.value,
             actor_user_id=user.id,
@@ -115,18 +116,12 @@ async def run_query(
                 "sql_truncated": audit_sql_truncated,
                 "reason": str(exc),
             },
-        )
-        # Commit BEFORE raising HTTPException — get_session() rolls back on
-        # any exception, including HTTPException, so the audit row would
-        # otherwise vanish. Same gotcha as slice 2's LOGIN_FAILURE rate-limit
-        # rows; pinned in journal 2026-04-22 ("slice 2 — auth spine").
-        await session.commit()
-        raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"code": "READ_ONLY_VIOLATION", "message": str(exc)},
-        ) from None
+            code="READ_ONLY_VIOLATION",
+            message=str(exc),
+        )
     except ExecutionError as exc:
-        await write_audit(
+        await audit_and_raise(
             session,
             event_type=AuditEventType.QUERY_FAILED.value,
             actor_user_id=user.id,
@@ -139,12 +134,10 @@ async def run_query(
                 "sql_truncated": audit_sql_truncated,
                 "error": str(exc),
             },
-        )
-        await session.commit()  # See comment above on the rejection path.
-        raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={"code": "QUERY_FAILED", "message": str(exc)},
-        ) from None
+            code="QUERY_FAILED",
+            message=str(exc),
+        )
 
     await write_audit(
         session,
@@ -171,3 +164,152 @@ async def run_query(
         query_id=result.query_id,
         truncated=result.truncated,
     )
+
+
+# ---------- GET /queries — projection over audit_log ----------
+
+# Slice 4: read history off audit_log directly. The audit log already carries
+# every field history needs (sql, query_id, cluster_id, row_count, duration,
+# error/reason). Two sources of truth would drift; one source + an index
+# (Alembic 0003) is enough at hoiho's scale. See journal entry "slice 4".
+#
+# Privacy default: regular users see only their own queries. Superusers see
+# everyone's. Filter at the API layer; never trust the client to pass
+# `actor_user_id`. Documented as the v1 default — a future "shared queries"
+# feature is the right place to relax this, not a query-string param.
+
+_QUERY_EVENT_TYPES = (
+    AuditEventType.QUERY_EXECUTED.value,
+    AuditEventType.QUERY_REJECTED.value,
+    AuditEventType.QUERY_FAILED.value,
+)
+
+_STATUS_BY_EVENT: dict[str, Literal["executed", "rejected", "failed"]] = {
+    AuditEventType.QUERY_EXECUTED.value: "executed",
+    AuditEventType.QUERY_REJECTED.value: "rejected",
+    AuditEventType.QUERY_FAILED.value: "failed",
+}
+
+
+class QueryRunOut(BaseModel):
+    id: str = Field(..., description="audit_log row id (stable; use as React key).")
+    at: datetime
+    actor_user_id: str
+    actor_email: str | None = Field(
+        None,
+        description="User email at the time of read; null if the user has been hard-deleted.",
+    )
+    cluster_id: str | None = None
+    cluster_name: str | None = None
+    query_id: str | None = None
+    sql: str | None = Field(
+        None, description="First 2000 chars of the SQL that was submitted."
+    )
+    sql_truncated: bool = False
+    status: Literal["executed", "rejected", "failed"]
+    duration_ms: int | None = None
+    row_count: int | None = None
+    truncated: bool | None = Field(
+        None, description="Whether the row count was capped at the executor row_cap."
+    )
+    error: str | None = Field(None, description="Driver error message — failed only.")
+    reason: str | None = Field(None, description="Parser rejection reason — rejected only.")
+
+
+class QueryRunsOut(BaseModel):
+    queries: list[QueryRunOut]
+    total: int = Field(..., description="Filter-respecting total — for pagination UI.")
+    limit: int
+    offset: int
+
+
+# Standalone router because /queries doesn't share a prefix with /clusters.
+history_router = APIRouter(prefix="/queries", tags=["queries"])
+
+
+@history_router.get("", response_model=QueryRunsOut)
+async def list_queries(
+    user: Annotated[User, Depends(require_password_change_done)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    cluster_id: Annotated[
+        UUID | None,
+        Query(description="Optional — restrict to one cluster."),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> QueryRunsOut:
+    """List query history (projection over audit_log).
+
+    Regular users see only rows where ``actor_user_id == self``. Superusers
+    see all rows. The filter is applied server-side; the client cannot
+    request another user's history.
+    """
+    is_superuser = user.role == Role.SUPERUSER.value
+
+    # Pull AuditLog + actor email together so we don't N+1 over users. We
+    # don't try to join Clusters via JSONB->>'cluster_id' — that needs a
+    # UUID cast that varies by driver and obscures the query — instead we
+    # collect the cluster_ids out of the result page and resolve names in
+    # one extra small lookup below.
+    base = (
+        select(AuditLog, User.email)
+        .join(User, User.id == AuditLog.actor_user_id, isouter=True)
+        .where(AuditLog.event_type.in_(_QUERY_EVENT_TYPES))
+    )
+
+    if not is_superuser:
+        base = base.where(AuditLog.actor_user_id == user.id)
+    if cluster_id is not None:
+        base = base.where(AuditLog.detail["cluster_id"].astext == str(cluster_id))
+
+    # Total — single COUNT(*) over the same predicate so the UI can paginate.
+    from sqlalchemy import func as sa_func
+
+    total_stmt = select(sa_func.count()).select_from(base.order_by(None).subquery())
+    total = int((await session.execute(total_stmt)).scalar_one())
+
+    rows_stmt = base.order_by(desc(AuditLog.at)).limit(limit).offset(offset)
+    rows = (await session.execute(rows_stmt)).all()
+
+    # Resolve cluster names in a second small query — cheaper than the JSONB
+    # cast join above and keeps the SQL portable.
+    cluster_ids: set[UUID] = set()
+    for audit_row, _email in rows:
+        cid = (audit_row.detail or {}).get("cluster_id")
+        if cid:
+            try:
+                cluster_ids.add(UUID(cid))
+            except (ValueError, TypeError):
+                continue
+    cluster_names: dict[str, str] = {}
+    if cluster_ids:
+        cluster_rows = (
+            await session.execute(select(Cluster.id, Cluster.name).where(Cluster.id.in_(cluster_ids)))
+        ).all()
+        cluster_names = {str(cid): name for cid, name in cluster_rows}
+
+    out: list[QueryRunOut] = []
+    for audit_row, email in rows:
+        detail = audit_row.detail or {}
+        cid = detail.get("cluster_id")
+        out.append(
+            QueryRunOut(
+                id=str(audit_row.id),
+                at=audit_row.at,
+                actor_user_id=str(audit_row.actor_user_id) if audit_row.actor_user_id else "",
+                actor_email=email,
+                cluster_id=cid,
+                cluster_name=cluster_names.get(cid) if cid else None,
+                query_id=detail.get("query_id"),
+                sql=detail.get("sql"),
+                sql_truncated=bool(detail.get("sql_truncated", False)),
+                status=_STATUS_BY_EVENT[audit_row.event_type],
+                duration_ms=detail.get("duration_ms"),
+                row_count=detail.get("row_count"),
+                truncated=detail.get("truncated"),
+                error=detail.get("error"),
+                reason=detail.get("reason"),
+            )
+        )
+
+    return QueryRunsOut(queries=out, total=total, limit=limit, offset=offset)
