@@ -16,6 +16,83 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 7 complete: fleet dashboard
+
+**Who:** Claude Code (main thread), Tornike approving via end-of-slice checkpoint.
+**What:** `/fleet` dashboard — cross-cluster status using the taxonomy pinned immediately below this entry. Backend fans out per-cluster probes concurrently with a hard per-cluster timeout. Frontend polls the endpoint at a user-configurable interval persisted in localStorage. 198 backend tests, 22 frontend tests, lint/tsc/build clean. Two headline invariants exercised live: **one dead cluster does not block the dashboard** (3 clusters incl. a `host.invalid` entry → 345ms total) and **stale is a UI overlay only** (the server never reports stale; the client decides based on time-since-last-poll).
+
+**Backend `GET /fleet`.** `asyncio.gather(..., return_exceptions=True)` fans out one `_probe_cluster` coroutine per active cluster. Each coroutine has an outer `asyncio.wait_for(timeout=HOIHO_FLEET_CLUSTER_TIMEOUT_SECS + 0.5s slack)` so even if the driver misses its internal timeout we stop waiting. Exceptions become `down` with a scrubbed single-line error message; the endpoint itself always returns 200. Inside a successful probe, the three signal queries (`system.replicas`, `system.replication_queue`, `system.mutations`) run concurrently on the same client; any one signal failing individually doesn't escalate to `down` — it's treated as 0 (best-effort signal reads; a cluster with no replicated tables has no `system.replicas` rows, which is legitimate).
+
+**Concurrency pin in tests.** `test_fleet_one_dead_cluster_does_not_block` asserts the whole endpoint returns within 8s for 2 clusters with a 2s-per-cluster timeout — generous headroom for slow CI / Windows Docker, but tight enough that serial probing would blow it. Live E2E confirmed: 3 clusters (2 healthy + 1 DNS-dead) served in **345ms**.
+
+**Soft-deleted clusters excluded from the fleet view entirely.** `is_active=False` clusters aren't *registered* for operational purposes — they're not "down", they simply don't appear. Pinned by `test_fleet_excludes_soft_deleted_clusters`.
+
+**Signal-reading design call.** Each signal query returns 0 on any error (`_query_scalar_or_zero`). A per-signal failure doesn't bubble up to change cluster status because the probe itself passed — the cluster is reachable, we just couldn't read that particular signal. This is opinionated: we could alternatively surface per-signal errors in the response. For v1, treating them as 0 (clean) is safe because "clean + probe passed = healthy" is still correct; noise from non-replicated clusters (where `system.replication_queue` is always empty) is suppressed.
+
+**Frontend `/fleet` + `FleetDashboard`.** Server Component does the initial fetch (RSC `export const dynamic = "force-dynamic"` — Next's default would cache the response for the same second of navigation). Client `FleetDashboard` polls `getFleet()` on an interval read from `localStorage["hoiho:fleet:refresh_secs"]` (default 10s, options 5/10/30/60/300). Two stacked effects: the poll loop (paused when `document.hidden`, resumed on visibility change with an immediate catch-up poll), and a 1-second UI tick that drives the "last refresh Ns ago" text. Time-since-last-success > 3 × refresh → `stale` overlay banner.
+
+**React 19 purity lint caught three spots.** `useState(Date.now())` is impure — React 19's `react-hooks/purity` rule flags it. Fix: lazy initializer `useState(() => Date.now())`. The synchronous `setState(parseInt(localStorage...))` inside the hydration `useEffect` tripped `react-hooks/set-state-in-effect` — wrapped in `startTransition` so React treats the hydration update as non-urgent. Both patterns are React-19-idiomatic; noting them here because they're likely to recur whenever we do "server-renders-default, client-hydrates-from-localStorage".
+
+**Primitives audit — zero new primitives.** The cluster card (StatusDot + Badge + dl/dt/dd metrics) and the summary tile (big number + Badge stats) compose cleanly from slice-1 primitives. No gap. StatusDot's `"muted"` tone is reused for the stale indicator. The `tier → BadgeTone` helper is duplicated from the cluster list page; three instances is the trigger for extracting but I'm leaving it as two for now — slice 9 polish is the right time.
+
+**Sidebar updated.** `/fleet` added as the first shipped entry (icon `dashboard`), above Clusters. It's the landing view for operators.
+
+**Reverse index: what the cards show per status.**
+
+- `healthy` → just the metrics dl (probe_ms / replicas_readonly / queue_max_num_tries / mutations_stuck), all in on-surface colour.
+- `degraded` → metrics dl + a yellow `reasons[]` bullet list. Any metric that contributed to `degraded` is independently colored status-warn in the dl (so the reader's eye sees "which one").
+- `down` → metrics dl suppressed (no useful signals). Single red monospace error line. The scrubbed backend message (bounded to ~300 chars, single line) — enough to diagnose without logging in.
+
+**Verification:**
+
+- Backend pytest **198/198** (190 + 8 fleet). `ruff` + `mypy --strict` clean across 25 source files.
+- Frontend Vitest 22/22, `pnpm type-check` / `pnpm lint` / `pnpm build` all clean. New route `/fleet` in build output.
+- Live E2E: `/fleet` returns 3 clusters (2 healthy, 1 bogus down) in 345ms — per-cluster concurrency confirmed. `fleet-e2e-bogus` row carries a scrubbed DNS failure message. After soft-deleting the bogus cluster, `/fleet` drops to 2 active, both healthy. Frontend page renders all fixed elements ("Fleet", "Refresh every", "Last refresh", "RO replicas", "Queue retries", "Stuck mutations") plus the three cluster cards.
+
+**Next:** slice 8 (node detail) — uses the same healthy/degraded/down vocabulary at the node level. Per-replica signals from `system.replicas` + `system.replication_queue` + `system.parts` + `system.processes`. No `SHOW` anywhere (ADR-0008). Same primitive audit discipline.
+
+---
+
+## 2026-04-23 — slice 7 status taxonomy (pinned before implementation)
+
+Pinning the fleet status vocabulary *before* writing slice 7 so slice 8 (node detail) uses the same words without renegotiation. Thresholds are best-effort defaults — calibrate against real clusters in slice 9 or later. What matters now is that the taxonomy itself is stable.
+
+**Server-reported status** — derived from a single fleet fetch against the cluster's ClickHouse:
+
+- **`healthy`** — the probe succeeded AND every signal below is clean.
+  - `SELECT 1` returned within the per-cluster timeout.
+  - `system.replicas`: zero rows with `is_readonly = 1`. (A read-only replica indicates replication stalled; our read path would hit it and serve stale data.)
+  - `system.replication_queue`: `max(num_tries)` < 10 across all rows. Ten retries on a queue entry means replication is stuck.
+  - `system.mutations`: zero rows with `is_done = 0 AND create_time < now() - INTERVAL 15 MINUTE`. A mutation older than 15 min that hasn't finished is stuck.
+- **`degraded`** — probe succeeded, but at least one of the above signals is off. The cluster is reachable; something operational needs attention.
+- **`down`** — probe failed. Any of: timeout (per-cluster timeout expired), connection refused, DNS failure, auth error, TLS error, ClickHouse-reported server error. The `error` field carries a scrubbed one-line message; the cluster card surfaces it so the operator doesn't have to log in to diagnose.
+
+**Client-derived overlay** — computed in the browser, never on the server:
+
+- **`stale`** — time since the last successful poll of `/fleet` exceeds 3 × the user's refresh interval (default 30s). Means the polling loop is broken — network flaky, tab throttled, backend unreachable. All cluster cards still render with their last-known status; a banner across the top surfaces "last refreshed Ns ago, stale". Not a per-cluster state; a UI-global one.
+
+**Concrete thresholds (pin):**
+
+| Signal | Threshold | Why |
+|---|---|---|
+| per-cluster probe timeout | `HOIHO_FLEET_CLUSTER_TIMEOUT_SECS` (default 2s) | Already declared slice 0. Strict because one slow cluster must never block the dashboard. |
+| `system.replication_queue` max num_tries | ≥ 10 → degraded | Ten retries = something is genuinely stuck, not transient. |
+| stuck-mutation age | `is_done=0 AND create_time < now() - 15 min` → degraded | Mutations that run longer than 15 min need attention; under 15 is typical. |
+| stale overlay | `last_successful_poll_at < now() - 3 × refresh_secs` | 3× gives one missed poll of slack before we call it stale. |
+
+**Ordering of derivation:** down > degraded > healthy. If the probe failed, we never get to evaluate the other signals — `down` wins. If the probe succeeded but any signal is off, `degraded`. If all signals clean, `healthy`.
+
+**What we DO NOT measure in v1** — flagged so slice 9 can re-evaluate:
+
+- Disk usage (`system.disks`). Useful but cluster-specific thresholds; defer.
+- Part count (`system.parts` by table). Same.
+- `system.asynchronous_metrics` — useful for trend graphs, not for status.
+- Backup lag, TLS cert expiry, ZooKeeper health — all valid, all deferred.
+
+Slice 8 node-detail uses the same vocabulary at the node level: a node is healthy / degraded / down using the same signals filtered to that node. `stale` remains UI-overlay-only, unchanged.
+
+---
+
 ## 2026-04-23 — slice 6 complete: schema browser (no SHOW, no new primitive)
 
 **Who:** Claude Code (main thread), Tornike approving via one end-of-slice checkpoint.

@@ -1,12 +1,20 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–6 complete; slice 7 next, then 8, then 9 polish)
+**Last updated:** 2026-04-23 (slices 0–7 complete; slice 8 next, then 9 polish)
 
 ## What's done
 
 - **Slice 0 — bootstrap + config realignment. ✅**
 - **Slice 1 — design foundation. ✅** Tokens, primitives (12), shell, gallery, self-hosted fonts. See journal.
 - **Slice 2 — auth spine. ✅** Local auth + sha256-hashed sessions + audit-log rate limit + forced change. See journal.
+
+- **Slice 7 — fleet dashboard. ✅**
+  - `GET /fleet` — concurrent per-cluster probes via `asyncio.gather(..., return_exceptions=True)` with outer `asyncio.wait_for(HOIHO_FLEET_CLUSTER_TIMEOUT_SECS + 0.5s slack)`. One dead cluster never blocks the others; exceptions become `down` with a scrubbed error message. Endpoint always returns 200.
+  - Status taxonomy (pinned in journal 2026-04-23 before implementation): **healthy** (probe ok + all signals clean), **degraded** (probe ok + ≥1 signal off), **down** (probe failed). Signals: `system.replicas` is_readonly count, `system.replication_queue` max num_tries (≥10 trips), `system.mutations` stuck count (is_done=0 AND create_time older than 15 min).
+  - **Stale is UI-overlay only** — never server-reported. Client computes `time-since-last-success > 3 × refresh_secs` → banner.
+  - Frontend: Server Component initial fetch (`dynamic = "force-dynamic"`), Client `FleetDashboard` polls `/fleet` every N seconds (localStorage `hoiho:fleet:refresh_secs`, default 10, options 5/10/30/60/300). Pauses on `document.hidden`, resumes with catch-up poll on visibility. Summary tile (X/Y healthy) + per-cluster cards with StatusDot + metrics + down/degraded detail.
+  - Sidebar: `/fleet` is the top shipped entry (icon `dashboard`) — landing view for operators.
+  - 8 backend tests including the headline **one dead cluster does not block** concurrency pin (live CH + `host.invalid` → 200 under 8s total, real cluster healthy + bogus down with scrubbed DNS error).
 
 - **Slice 6 — schema browser. ✅**
   - Three endpoints, all reading `system.*` exclusively (ADR-0008 compliant — zero SHOW, zero EXPLAIN):
@@ -53,7 +61,7 @@
 
 _(nothing — slice 3 is closed)_
 
-## Next up — slice 7 (fleet dashboard), then 8, then 9 polish
+## Next up — slice 8 (node detail), then 9 polish
 
 Slice 9 carries two post-slice-4 follow-ups (journal 2026-04-23): (1) SQL-in-URL re-run truncation risk for queries > ~1500 chars — fallback to server-side session state if it surfaces as a real bug; (2) "cleaned demo state" story — scripted `down -v && up -d && seed` so the history view isn't full of E2E cruft for the final demo.
 

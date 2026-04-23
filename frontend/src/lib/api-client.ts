@@ -337,3 +337,40 @@ export async function getTable(
     },
   );
 }
+
+// ---------- fleet ----------
+
+export type FleetStatus = "healthy" | "degraded" | "down";
+
+export type FleetChecks = {
+  replicas_readonly: number;
+  queue_max_num_tries: number;
+  mutations_stuck: number;
+  probe_ms: number | null;
+};
+
+export type FleetClusterOut = {
+  id: string;
+  name: string;
+  tier: string;
+  ro_url: string;
+  status: FleetStatus;
+  checks: FleetChecks;
+  error: string | null;
+  reasons: string[];
+  checked_at: string;
+};
+
+export type FleetOut = {
+  clusters: FleetClusterOut[];
+  total: number;
+  healthy: number;
+  degraded: number;
+  down: number;
+};
+
+export async function getFleet(cookieHeader?: string): Promise<FleetOut> {
+  return jsonFetch<FleetOut>("/fleet", {
+    headers: cookieHeader ? { cookie: cookieHeader } : {},
+  });
+}
