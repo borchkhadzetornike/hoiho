@@ -174,3 +174,78 @@
     outline-offset: 2px;
   }
 }
+
+/* -----------------------------------------------------------------------------
+ * .hoiho-data-table
+ *
+ * Shared table styling for tabular surfaces across slices 5-8 (query results,
+ * schema columns, schema tables, fleet rows, node detail). Style-only — no
+ * component, no behavioral abstraction. The class is the contract.
+ *
+ * Decision rationale (journal 2026-04-23, slice 6): a real <DataTable>
+ * primitive deserves sorting / pagination / column resize / selection, none
+ * of which v1 needs. Extracting just the styling avoids visual drift across
+ * four call sites without committing to an abstraction that hasn't earned
+ * its shape yet. When slices 7-8 reveal the real shared behaviour, we wrap
+ * the class in a component then; the class stays.
+ *
+ * Usage:
+ *   <div className="overflow-x-auto">
+ *     <table className="hoiho-data-table">
+ *       <thead><tr>
+ *         <th>Name<span class="hoiho-data-table__sub">type</span></th>
+ *       </tr></thead>
+ *       <tbody><tr><td>...</td></tr></tbody>
+ *     </table>
+ *   </div>
+ *
+ * The wrapping div is on purpose — long rows scroll horizontally without
+ * breaking page layout. Don't put a viewport-blowing table on a page bare.
+ * -------------------------------------------------------------------------- */
+
+.hoiho-data-table {
+  width: 100%;
+  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  border-collapse: collapse;
+}
+
+.hoiho-data-table thead {
+  font-family: var(--font-body);
+}
+
+.hoiho-data-table thead tr {
+  border-bottom: 1px solid color-mix(in oklab, var(--outline-variant) 30%, transparent);
+}
+
+.hoiho-data-table th {
+  text-align: left;
+  padding: 0.5rem;
+  color: var(--on-surface-variant);
+  font-weight: 700;
+  vertical-align: bottom;
+}
+
+/* Optional secondary header line — used for the column type under the name
+ * in the query-result and schema-columns surfaces. */
+.hoiho-data-table__sub {
+  display: block;
+  font-size: 0.65rem;
+  font-weight: 400;
+  color: color-mix(in oklab, var(--on-surface-variant) 70%, transparent);
+}
+
+.hoiho-data-table tbody tr {
+  border-bottom: 1px solid color-mix(in oklab, var(--outline-variant) 10%, transparent);
+}
+
+.hoiho-data-table tbody tr:hover {
+  background-color: color-mix(in oklab, var(--surface-container-highest) 30%, transparent);
+}
+
+.hoiho-data-table td {
+  padding: 0.375rem 0.5rem;
+  color: var(--on-surface);
+  vertical-align: top;
+  word-break: break-all;
+}

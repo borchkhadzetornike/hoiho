@@ -23,6 +23,7 @@ from hoiho.api import auth as auth_api
 from hoiho.api import clusters as clusters_api
 from hoiho.api import me as me_api
 from hoiho.api import queries as queries_api
+from hoiho.api import schema as schema_api
 from hoiho.auth.passwords import hash_password
 from hoiho.config import Settings, get_settings
 from hoiho.crypto import init_cipher
@@ -102,6 +103,7 @@ app.include_router(me_api.router)
 app.include_router(clusters_api.router)
 app.include_router(queries_api.router)
 app.include_router(queries_api.history_router)
+app.include_router(schema_api.router)
 
 
 @app.exception_handler(Exception)

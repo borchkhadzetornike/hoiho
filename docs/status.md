@@ -1,12 +1,24 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–5 complete; slice 6 next, then 7-8 sequentially)
+**Last updated:** 2026-04-23 (slices 0–6 complete; slice 7 next, then 8, then 9 polish)
 
 ## What's done
 
 - **Slice 0 — bootstrap + config realignment. ✅**
 - **Slice 1 — design foundation. ✅** Tokens, primitives (12), shell, gallery, self-hosted fonts. See journal.
 - **Slice 2 — auth spine. ✅** Local auth + sha256-hashed sessions + audit-log rate limit + forced change. See journal.
+
+- **Slice 6 — schema browser. ✅**
+  - Three endpoints, all reading `system.*` exclusively (ADR-0008 compliant — zero SHOW, zero EXPLAIN):
+    - `GET /clusters/{id}/databases` (system.databases, INFORMATION_SCHEMA filtered)
+    - `GET /clusters/{id}/databases/{db}/tables` (system.tables)
+    - `GET /clusters/{id}/databases/{db}/tables/{table}` (system.tables + system.columns + create_table_query)
+  - Every `db` / `table` URL component validated through `validate_identifier()` before touching ClickHouse; parameter-bound for value slots. 16 backend tests including live-CH integration.
+  - Factored `open_readonly_client(cluster, timeout_secs)` + `safe_close(client)` helpers out of `executor.py`; schema endpoints share them with `execute_query`. Single owner of the `readonly=2 + max_execution_time` client setup.
+  - Frontend: three levels with breadcrumbs — `/clusters/[id]/schema` (databases), `/clusters/[id]/schema/[db]` (tables), `/clusters/[id]/schema/[db]/[table]` (columns + CREATE + Sample 10 rows link).
+  - **Primitive-gap answer — `.hoiho-data-table` CSS class**, not a DataTable component. Every tabular surface uses `<table className="hoiho-data-table">` + the wrapping `overflow-x-auto` div. QueryRunner's ResultTable retrofitted in the same commit so no drift. When slices 7-8 reveal the real shared behavior (row-click, sortable, etc.) the class stays; a component becomes additive.
+  - Cluster list row gets a Schema link alongside Query / Edit.
+  - Three abstraction patterns named in the journal: **extract-after-three-uses** (audit_and_raise), **defer-until-shape-reveals-itself** (DataTable), **extract-style-only-first** (hoiho-data-table class). Not a skill yet — wait for two uses each before pattern-ifying.
 
 - **Slice 4 — query history (audit_log projection). ✅**
   - `GET /queries?cluster_id=&limit=&offset=` projection over `audit_log` filtered to `query_*` event types. Returns `QueryRunOut` per row: id, at, actor_email, cluster_id+name, query_id, sql, sql_truncated, status (executed/rejected/failed), duration_ms / row_count / truncated / error / reason.
@@ -41,7 +53,9 @@
 
 _(nothing — slice 3 is closed)_
 
-## Next up — slice 6 (schema browser), then 7-8 sequentially
+## Next up — slice 7 (fleet dashboard), then 8, then 9 polish
+
+Slice 9 carries two post-slice-4 follow-ups (journal 2026-04-23): (1) SQL-in-URL re-run truncation risk for queries > ~1500 chars — fallback to server-side session state if it surfaces as a real bug; (2) "cleaned demo state" story — scripted `down -v && up -d && seed` so the history view isn't full of E2E cruft for the final demo.
 
 ### Slice 6-8 substitutions for SHOW / EXPLAIN (ADR-0008)
 

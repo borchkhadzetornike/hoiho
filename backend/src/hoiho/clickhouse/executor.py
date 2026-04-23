@@ -90,37 +90,8 @@ async def execute_query(
     # Layer 1.
     validate_select(sql)
 
-    # Decrypt only after the parser passes.
-    try:
-        ro_password = decrypt(cluster.ro_password_ct.decode("ascii"))
-    except CryptoError as exc:
-        raise ExecutionError(str(exc)) from None
-
-    host, port, scheme = _split_url(cluster.ro_url)
-
-    try:
-        client = await clickhouse_connect.get_async_client(
-            interface=scheme,
-            host=host,
-            port=port,
-            username=cluster.ro_user,
-            password=ro_password,
-            connect_timeout=timeout_secs,
-            send_receive_timeout=timeout_secs,
-            settings={
-                # Layer 2 belt: the user has SELECT-only grants, but
-                # readonly=2 also forbids settings that could re-enable
-                # writes. Defence in depth.
-                "readonly": 2,
-                "max_execution_time": int(timeout_secs),
-            },
-        )
-    except ClickHouseError as exc:
-        raise ExecutionError(_scrub(str(exc))) from None
-    except Exception as exc:  # noqa: BLE001
-        raise ExecutionError(
-            f"client setup failed: {type(exc).__name__}: {_scrub(str(exc))}"
-        ) from None
+    # Layer 2 client (decrypts + opens with readonly=2 + timeouts).
+    client = await open_readonly_client(cluster, timeout_secs=timeout_secs)
 
     started = perf_counter()
     try:
@@ -135,7 +106,7 @@ async def execute_query(
             f"query failed: {type(exc).__name__}: {_scrub(str(exc))}"
         ) from None
     finally:
-        await _safe_close(client)
+        await safe_close(client)
 
     duration_ms = int((perf_counter() - started) * 1000)
 
@@ -167,6 +138,64 @@ async def execute_query(
         query_id=str(query_id),
         truncated=truncated,
     )
+
+
+# ---------- shared client helpers ----------
+
+
+async def open_readonly_client(
+    cluster: Cluster, *, timeout_secs: float
+) -> Any:
+    """Decrypt the cluster password and open a read-only async clickhouse-connect
+    client.
+
+    Used by :func:`execute_query` for user SQL and by the slice-6 schema
+    endpoints for ``system.*`` metadata reads. Same ``readonly=2`` + bounded
+    ``max_execution_time`` settings in both places — the single choke-point
+    for "layer 2" (cluster-side read-only enforcement) lives here.
+
+    Raises :class:`ExecutionError` on any failure. Caller is responsible for
+    closing via :func:`safe_close`.
+    """
+    try:
+        ro_password = decrypt(cluster.ro_password_ct.decode("ascii"))
+    except CryptoError as exc:
+        raise ExecutionError(str(exc)) from None
+
+    host, port, scheme = _split_url(cluster.ro_url)
+
+    try:
+        return await clickhouse_connect.get_async_client(
+            interface=scheme,
+            host=host,
+            port=port,
+            username=cluster.ro_user,
+            password=ro_password,
+            connect_timeout=timeout_secs,
+            send_receive_timeout=timeout_secs,
+            settings={
+                # Layer 2 belt: the user has SELECT-only grants, but
+                # readonly=2 also forbids settings that could re-enable
+                # writes. Defence in depth.
+                "readonly": 2,
+                "max_execution_time": int(timeout_secs),
+            },
+        )
+    except ClickHouseError as exc:
+        raise ExecutionError(_scrub(str(exc))) from None
+    except Exception as exc:  # noqa: BLE001
+        raise ExecutionError(
+            f"client setup failed: {type(exc).__name__}: {_scrub(str(exc))}"
+        ) from None
+
+
+async def safe_close(client: Any) -> None:
+    """Close a client without raising — a failure during close doesn't tell
+    the caller anything they need to act on."""
+    try:
+        await client.close()
+    except Exception:
+        pass
 
 
 # ---------- helpers ----------
@@ -225,10 +254,3 @@ def _scrub(message: str) -> str:
     rule (see ``parser.ReadOnlyViolation``).
     """
     return " ".join(message.split())[:300]
-
-
-async def _safe_close(client: Any) -> None:
-    try:
-        await client.close()
-    except Exception:
-        pass

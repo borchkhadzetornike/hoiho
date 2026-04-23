@@ -141,35 +141,22 @@ function ResultTable({ result }: { result: QueryOut }) {
         </p>
       ) : (
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-xs font-mono">
+          <table className="hoiho-data-table">
             <thead>
-              <tr className="border-b border-outline-variant/30">
+              <tr>
                 {result.columns.map((c) => (
-                  <th
-                    key={c.name}
-                    className="text-left px-2 py-2 text-on-surface-variant font-bold"
-                  >
-                    <div>{c.name}</div>
-                    <div className="text-[0.65rem] font-normal text-on-surface-variant/70">
-                      {c.type}
-                    </div>
+                  <th key={c.name}>
+                    {c.name}
+                    <span className="hoiho-data-table__sub">{c.type}</span>
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {result.rows.map((row, i) => (
-                <tr
-                  key={i}
-                  className="border-b border-outline-variant/10 hover:bg-surface-container-highest/30"
-                >
+                <tr key={i}>
                   {row.map((cell, j) => (
-                    <td
-                      key={j}
-                      className="px-2 py-1.5 text-on-surface align-top break-all"
-                    >
-                      {renderCell(cell)}
-                    </td>
+                    <td key={j}>{renderCell(cell)}</td>
                   ))}
                 </tr>
               ))}

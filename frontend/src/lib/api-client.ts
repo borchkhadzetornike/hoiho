@@ -265,3 +265,75 @@ export async function listQueries(
     headers: opts.cookieHeader ? { cookie: opts.cookieHeader } : {},
   });
 }
+
+// ---------- schema browser ----------
+
+export type DatabaseOut = { name: string; engine: string; uuid: string | null };
+export type DatabasesOut = { databases: DatabaseOut[] };
+
+export type TableSummaryOut = {
+  name: string;
+  engine: string;
+  total_rows: number | null;
+  total_bytes: number | null;
+  comment: string | null;
+};
+export type TablesOut = { database: string; tables: TableSummaryOut[] };
+
+export type SchemaColumnOut = {
+  name: string;
+  type: string;
+  default_kind: string | null;
+  default_expression: string | null;
+  comment: string | null;
+  is_in_primary_key: boolean;
+  is_in_partition_key: boolean;
+  is_in_sorting_key: boolean;
+};
+
+export type TableDetailOut = {
+  database: string;
+  name: string;
+  engine: string;
+  comment: string | null;
+  create_table_query: string;
+  total_rows: number | null;
+  total_bytes: number | null;
+  columns: SchemaColumnOut[];
+};
+
+export async function listDatabases(
+  clusterId: string,
+  cookieHeader?: string,
+): Promise<DatabasesOut> {
+  return jsonFetch<DatabasesOut>(`/clusters/${clusterId}/databases`, {
+    headers: cookieHeader ? { cookie: cookieHeader } : {},
+  });
+}
+
+export async function listTables(
+  clusterId: string,
+  db: string,
+  cookieHeader?: string,
+): Promise<TablesOut> {
+  return jsonFetch<TablesOut>(
+    `/clusters/${clusterId}/databases/${encodeURIComponent(db)}/tables`,
+    {
+      headers: cookieHeader ? { cookie: cookieHeader } : {},
+    },
+  );
+}
+
+export async function getTable(
+  clusterId: string,
+  db: string,
+  table: string,
+  cookieHeader?: string,
+): Promise<TableDetailOut> {
+  return jsonFetch<TableDetailOut>(
+    `/clusters/${clusterId}/databases/${encodeURIComponent(db)}/tables/${encodeURIComponent(table)}`,
+    {
+      headers: cookieHeader ? { cookie: cookieHeader } : {},
+    },
+  );
+}

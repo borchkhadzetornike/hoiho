@@ -109,6 +109,14 @@ function ClusterRow({
       </div>
       <div className="flex items-center gap-3 shrink-0">
         <Link
+          href={`/clusters/${cluster.id}/schema`}
+          className="text-sm text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1"
+          aria-label={`Browse schema of ${cluster.name}`}
+        >
+          <Icon name="dataset" />
+          <span>Schema</span>
+        </Link>
+        <Link
           href={`/clusters/${cluster.id}/query`}
           className="text-sm text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1"
           aria-label={`Query ${cluster.name}`}

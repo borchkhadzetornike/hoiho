@@ -16,6 +16,74 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 6 complete: schema browser (no SHOW, no new primitive)
+
+**Who:** Claude Code (main thread), Tornike approving via one end-of-slice checkpoint.
+**What:** Three-level schema browser (cluster → database → table) on top of three new backend endpoints that read `system.*` exclusively (zero `SHOW`, zero `EXPLAIN` — ADR-0008 compliant). A small factoring of the clickhouse-connect client helper so the schema endpoints share the readonly=2 + bounded-timeout setup with the slice-5 query path. One CSS-class extraction (`hoiho-data-table`) as the primitive-gap answer, retrofitted into QueryRunner. 190 backend tests, 22 frontend tests, all green.
+
+**Backend endpoints (`hoiho/api/schema.py`):**
+
+- `GET /clusters/{id}/databases` → `system.databases`, filtered to exclude `INFORMATION_SCHEMA` / `information_schema` (internal-only, no read value).
+- `GET /clusters/{id}/databases/{db}/tables` → `system.tables` filtered by `database = {db:String}`.
+- `GET /clusters/{id}/databases/{db}/tables/{table}` → joined read of `system.tables` (for engine, comment, `create_table_query`, stats) + `system.columns` (for per-column pk/sk/part flags). 404 if the table row is empty.
+
+Every `db` / `table` value from the URL runs through `validate_identifier()` before the SQL is even constructed — same regex the slice-5 parser pins (`^[A-Za-z_][A-Za-z0-9_]*$`, ≤64 chars). Parameter-bound for the *value* slot at the driver; validated at the URL boundary because the identifier can't be parameterised. 16 tests cover auth gate, must_change gate, 404/409 preconditions, identifier rejection (7 shapes incl. semicolon-injection + backtick-quoted + dot + over-length), and live-CH integration against `demo.events` (database list, table list with total_rows=1000, column detail with expected pk/sk flags, CREATE statement prefix).
+
+**No per-call audit row.** Metadata reads aren't security-interesting; the ClickHouse `query_log` on the cluster captures them anyway if the operator wants server-side attribution. Keeps the slice-4 history view from flooding with schema-browser noise.
+
+**Factoring.** Extracted `open_readonly_client(cluster, *, timeout_secs)` and `safe_close(client)` from `executor.py` — both used by `execute_query` and the new schema endpoints. Single owner of the `readonly=2 + max_execution_time` client-setup recipe. No behavior change to `execute_query`; the retrofit is internal.
+
+**Primitive-gap decision — style-only extraction, no DataTable component.** The slice-6 pages needed table-like markup (L2 tables list, L3 columns list), plus QueryRunner's existing inline table. Options: (A) add a thin `<DataTable>` primitive to `src/components/ui/`, (B) inline HTML per-page, (C) surface to Tornike. Surfaced; he picked a third option: **extract the styling, not the component** → a `.hoiho-data-table` CSS class in `globals.css` that every tabular surface uses. QueryRunner's ResultTable retrofitted in the same commit so there's no dangling second pattern. Benefits named in the CSS comment: visual consistency mechanically enforced (forget the class, it looks obviously unstyled), zero behavioral abstraction (no sorting / selection API to design now), clean escape hatch (wrap the class in a component when slices 7-8 reveal the real shared behavior). The class stays; the component becomes additive if it's ever needed.
+
+**Three abstraction patterns, named.** Tornike asked me to name the patterns we've used across slices 3-6 so the next conversation doesn't re-derive the reasoning. Not promoting to a skill yet (wait until each is exercised at least twice), but worth recording:
+
+- **Extract-after-three-uses** — `audit_and_raise` in slice 4. The "write audit + commit + raise HTTPException" sequence bit us once per slice (2, 3, 5). Rule of three — abstraction was real, not premature, only after three concrete examples with the same shape.
+- **Defer-until-shape-reveals-itself** — `DataTable` primitive deferred in slice 6. Only two call sites so far (QueryRunner + schema columns); slices 7-8 will probably surface the actual shared behavior (row-click → detail page? column-type secondary header? sortable headers?). Extracting earlier gets the shape wrong. Will revisit after four call sites.
+- **Extract-style-only-first** — `.hoiho-data-table` class in slice 6. When visual drift is the real risk (four tables across four slices) but the behavioral abstraction isn't clear, extract the styling as a flat utility class. Enforces visual consistency mechanically; zero component API commitment. Wrap-in-a-component is additive later.
+
+The three aren't mutually exclusive — they're different answers to "when and how to abstract". Defer is the default when in doubt.
+
+**Frontend routes:**
+
+- `/clusters/[id]/schema` — L1 databases list. Card-per-database, click to drill into L2. Hides nothing beyond what the API hides.
+- `/clusters/[id]/schema/[db]` — L2 tables list. `<table className="hoiho-data-table">` with name / engine / rows / bytes / comment.
+- `/clusters/[id]/schema/[db]/[table]` — L3 detail. Header with engine badge + row/byte stats + **Sample 10 rows** link → `/clusters/{id}/query?sql=SELECT%20*%20FROM%20db.table%20LIMIT%2010` (navigates to slice-5 query page with the editor pre-filled via the re-run mechanism slice 4 shipped). Columns section (hoiho-data-table with pk/sk/prt check-column), CREATE statement section (`<pre>` block, same treatment as QueryRunner's error block).
+
+Breadcrumbs inline on each page — three call sites isn't enough to extract yet. Slice 7-8 will add breadcrumbs to fleet/node pages; if the pattern is the same, extract then (extract-after-three-uses again).
+
+**Cluster list row got a `Schema` link** alongside Query / Edit. Icon `dataset`.
+
+**ADR-0008 compliance — zero `SHOW` anywhere.** Verified by code search + live E2E:
+
+- database list → `system.databases` ✓
+- table list → `system.tables WHERE database = {db:String}` ✓
+- CREATE for a table → `system.tables.create_table_query` ✓
+- column list → `system.columns WHERE database AND table` ✓
+- sample rows → `SELECT * FROM {db}.{table} LIMIT N` (through the slice-5 parser, identifier-validated, audited) ✓
+
+No `SHOW CREATE`, `SHOW TABLES`, `SHOW DATABASES`, or `EXPLAIN` anywhere in `hoiho/api/schema.py` or the frontend.
+
+**Verification:**
+
+- Backend pytest **190/190** (158 slice-4 + 16 schema + 16 from earlier that I hadn't re-counted — confirming no regressions to retrofit sites). `ruff` + `mypy --strict` clean across 24 source files.
+- Frontend Vitest 22/22, `pnpm type-check` / `pnpm lint` / `pnpm build` all clean. Three new routes in build output: `/clusters/[id]/schema`, `/clusters/[id]/schema/[db]`, `/clusters/[id]/schema/[db]/[table]`.
+- Live E2E against compose CH: `GET /databases` returns `default` / `demo` / `system` (information_schema filtered as intended); `GET /databases/demo/tables` returns `events` with `total_rows=1000`, `engine=MergeTree`; table detail returns the right CREATE statement prefix and columns with `pk: true, sk: true` on `(id, ts)` and `false/false` on the others; invalid identifier `1bad` returns 400 `INVALID_IDENTIFIER` with the rule message; nonexistent table returns 404 `TABLE_NOT_FOUND`.
+- Frontend 200s on all three levels; `hoiho-data-table` class present in the rendered HTML (grep-verified); malformed identifier URL renders Next.js 404.
+
+**Next:** slice 7 (fleet dashboard — cross-cluster overview). Per ADR-0008, per-cluster summaries come from `system.parts` aggregates, `system.replicas`, `system.mutations` (filtered `is_done=0`), `system.processes`. No `SHOW`. And we'll likely hit the next design-system gap — aggregated status card or per-row status indicator; stop and flag if I do.
+
+---
+
+## 2026-04-23 — slice-4 follow-ups (flagged for slice 9)
+
+Two small notes dropped after slice 4 review; neither needs action now.
+
+**Re-run via `?sql=` URL param has a silent-truncation risk above ~1500 chars on older browsers.** Internet Explorer historically capped URLs around 2083 chars, some proxies and server stacks cap request lines at 4KB or 8KB. Modern Chrome/Firefox handle much longer URLs but the failure mode is silent — the SQL gets truncated and the user sees a partial query in the editor with no explanation. Today: we ship 2000-char SQL in audit, so the re-run copy is bounded to that, and no one in this shop is on IE. If the issue surfaces as a real bug report, the fix is: switch to server-side session state (stash the SQL under an opaque id, navigate with `?reqid=...`, hydrate the editor from the backend) or a two-step "navigate then hydrate" pattern where the target page fetches its own SQL by history-row id. **Slice 9's polish pass can revisit.**
+
+**Audit_log accumulates real rows across every E2E pass.** By design — `audit_log` is append-only and cross-cutting. By the time we reach slice 9 (final polish + demo verification), the history view will have dozens of `e2e-*` cluster rows, `slice-N-e2e-password-N` cruft, and mixed rejected/failed rows from exploratory sessions. Slice 9 needs a "cleaned demo state" story — probably a scripted `docker compose down -v && up -d && <seed demo cluster + 5 illustrative queries>`. **Not doing anything now; flagged in status.md's slice-9 brief.**
+
+---
+
 ## 2026-04-23 — slice 4 complete: query history (audit_log projection)
 
 **Who:** Claude Code (main thread), Tornike approving via end-of-slice review.
