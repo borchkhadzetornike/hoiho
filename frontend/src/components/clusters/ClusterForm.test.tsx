@@ -149,7 +149,8 @@ describe("ClusterForm — edit", () => {
     await waitFor(() => {
       expect(updateCluster).toHaveBeenCalledTimes(1);
     });
-    const [id, payload] = updateCluster.mock.calls[0];
+    const call = updateCluster.mock.calls[0]!;
+    const [id, payload] = call;
     expect(id).toBe("c1");
     // ro_password omitted because the user didn't type a new one.
     expect(payload).not.toHaveProperty("ro_password");
@@ -169,7 +170,8 @@ describe("ClusterForm — edit", () => {
     await waitFor(() => {
       expect(updateCluster).toHaveBeenCalledTimes(1);
     });
-    const [, payload] = updateCluster.mock.calls[0];
+    const call = updateCluster.mock.calls[0]!;
+    const [, payload] = call;
     expect(payload).toMatchObject({ ro_password: "rotated-1234567890" });
   });
 });

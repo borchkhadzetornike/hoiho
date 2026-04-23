@@ -91,7 +91,23 @@ Next prints per-route bundle sizes. If one jumps, add `@next/bundle-analyzer` an
 
 ## ClickHouse
 
-### First: EXPLAIN
+### First: system.query_log (post-hoc)
+
+`EXPLAIN` is a great profiling tool when you're driving ClickHouse directly — but **hoiho's parser rejects `EXPLAIN` in v1** (ADR-0008). For perf work *through* hoiho, run the query, then introspect:
+
+```sql
+SELECT query_duration_ms, read_rows, read_bytes, memory_usage, query
+FROM system.query_log
+WHERE event_time > now() - INTERVAL 10 MINUTE
+  AND type = 'QueryFinish'
+  AND query_id = {qid:String}
+```
+
+`hoiho` writes a `query_id` for every dispatched query; the audit log carries it. That's the lookup path.
+
+For ad-hoc profiling on a cluster you have direct access to (clickhouse-client or a DBA console), the EXPLAIN reference below still applies. The hoiho query path doesn't see it.
+
+### EXPLAIN reference (direct cluster access only)
 
 ```sql
 EXPLAIN ESTIMATE SELECT ...
@@ -101,7 +117,7 @@ EXPLAIN indexes=1 SELECT ...
 
 If `rows` in `EXPLAIN ESTIMATE` is 10⁹ and your query is slow, it's scanning the world. Add a `WHERE` on the primary key / partitioning key.
 
-### Second: system.query_log
+### Then: system.query_log (broader perf scan)
 
 ```sql
 SELECT query_duration_ms, read_rows, read_bytes, memory_usage, query

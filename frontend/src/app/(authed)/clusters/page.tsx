@@ -107,15 +107,25 @@ function ClusterRow({
           </p>
         ) : null}
       </div>
-      {canEdit ? (
+      <div className="flex items-center gap-3 shrink-0">
         <Link
-          href={`/clusters/${cluster.id}/edit`}
-          className="text-sm text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1 shrink-0"
+          href={`/clusters/${cluster.id}/query`}
+          className="text-sm text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1"
+          aria-label={`Query ${cluster.name}`}
         >
-          <Icon name="edit" />
-          <span>Edit</span>
+          <Icon name="terminal" />
+          <span>Query</span>
         </Link>
-      ) : null}
+        {canEdit ? (
+          <Link
+            href={`/clusters/${cluster.id}/edit`}
+            className="text-sm text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1"
+          >
+            <Icon name="edit" />
+            <span>Edit</span>
+          </Link>
+        ) : null}
+      </div>
     </Card>
   );
 }

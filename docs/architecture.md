@@ -29,7 +29,7 @@ One-page sketch. Source of truth lives in the code; this is the map.
 
 Every query sent to any ClickHouse cluster takes this path:
 
-1. **Parser layer** — `sqlglot`-based, ClickHouse dialect. Rejects anything that isn't a single permitted read form (`SELECT`, `WITH … SELECT`, `DESCRIBE`/`DESC`, `SHOW`, `EXPLAIN`). Rejects multi-statement input, `INTO OUTFILE`/`DUMPFILE`, capability-expanding `SETTINGS` clauses, and embedded writes. See ADR-0005.
+1. **Parser layer** — `sqlglot`-based, ClickHouse dialect. Rejects anything that isn't a single permitted read form (`SELECT`, `WITH … SELECT`, set-operator wrappers `UNION`/`INTERSECT`/`EXCEPT`, `DESCRIBE`/`DESC`). Rejects multi-statement input, `INTO OUTFILE`/`DUMPFILE`, all `SETTINGS` and `FORMAT` clauses, and embedded writes. **`SHOW` and `EXPLAIN` are deferred to v2** — sqlglot's CH dialect parses them as `Command` (its fallback for unknown syntax), indistinguishable from SYSTEM/RENAME/ATTACH/OPTIMIZE; allowing `Command` would re-open the door the parser exists to shut. See ADR-0005 + ADR-0008.
 2. **Grant layer** — the connection uses a ClickHouse user provisioned with `GRANT SELECT ON *.* TO hoiho_ro` and nothing else. Even if layer 1 is bypassed, the cluster rejects writes. On cluster registration, "Test connection" enumerates `system.grants` for the configured user and fails loudly if any write privilege is present.
 
 Both layers must exist. Neither alone is sufficient.

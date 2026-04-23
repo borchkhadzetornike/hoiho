@@ -1,12 +1,23 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–3 complete; slice 4 / 5 next)
+**Last updated:** 2026-04-23 (slices 0–3 + 5 complete; slice 4 next, then 6-8 sequentially)
 
 ## What's done
 
 - **Slice 0 — bootstrap + config realignment. ✅**
 - **Slice 1 — design foundation. ✅** Tokens, primitives (12), shell, gallery, self-hosted fonts. See journal.
 - **Slice 2 — auth spine. ✅** Local auth + sha256-hashed sessions + audit-log rate limit + forced change. See journal.
+
+- **Slice 5 — read execution + parser. ✅**
+  - `hoiho/clickhouse/parser.py` — sqlglot-based, ClickHouse dialect. Defence-in-depth: AST top-level allow-list (`Select`/`Describe`/`Union`/`Intersect`/`Except`) + descendant deny-list (Insert/Update/Delete/Create/Drop/Alter/TruncateTable/Detach/Grant/Revoke/Command) + regex on canonical SQL for SETTINGS/FORMAT/INTO OUTFILE/INTO DUMPFILE.
+  - 94 parser tests including 19 hypothesis property tests. Invariant test asserts `validate_select` has zero explicit return statements — the structural single-acceptance-path guarantee.
+  - **ADR-0008** — `SHOW`/`EXPLAIN` deferred. sqlglot CH dialect parses both as `Command` (its catch-all for unknown syntax), can't be allow-listed without also accepting SYSTEM/RENAME/ATTACH/OPTIMIZE. Filed [tobymao/sqlglot#7548](https://github.com/tobymao/sqlglot/issues/7548) upstream.
+  - SETTINGS-and-FORMAT total rejection (stricter than ADR-0005 — sqlglot drops them silently from the AST in some positions; total rejection is the only safe rule). Documented in parser docstring + journal.
+  - `hoiho/clickhouse/executor.py` — `execute_query()` validates → decrypts → opens async clickhouse-connect with `readonly=2` + `max_execution_time` + `query_id` setting → returns `QueryResult` (cols + rows + duration + truncated flag). Row cap 10 000.
+  - `POST /clusters/{id}/query` — any user past must_change_password (writes are gated by parser + grants regardless of role). 12 route tests including audit-log invariants. Audit rows for query_executed / query_rejected / query_failed; query_id echoed for system.query_log join.
+  - Frontend `/clusters/[id]/query` — Server Component fetches cluster, Client `QueryRunner` renders editor + result table with column types as the secondary line of each header. Cmd/Ctrl+Enter to run.
+  - Sidebar updated; Query link added per cluster row.
+  - E2E live: SELECT count(*) on demo.events returns 1000 in ~3ms; INSERT/multi-statement/SETTINGS readonly=0/SHOW TABLES all 400 with rule-naming messages.
 
 - **Slice 3 — cluster management. ✅**
   - `hoiho/crypto.py` — Fernet wrapper (process-wide cipher loaded from `HOIHO_DB_ENCRYPTION_KEY`, `init_cipher()` warmed in FastAPI lifespan, log-free, terse error messages). Six tests including invariant pins for "never logs plaintext or key" and "error messages don't echo key/token".
@@ -22,12 +33,21 @@
 
 _(nothing — slice 3 is closed)_
 
-## Next up — slice 4 OR slice 5
+## Next up — slice 4
 
-Slice 4 (query history) and slice 5 (ClickHouse SELECT execution + sqlglot SELECT-only parser) can land in either order. Slice 5 ships the runtime half of the read-only guarantee that `clickhouse/probe.py` enforces at registration time, so 5 is the more defensible "ship next" if the choice is forced.
+- **Slice 4 — query history surface.** New `query_runs` table (or denormalised projection over `audit_log` filtered to `query_*` events — the audit log already carries everything: `cluster_id`, `query_id`, `sql` truncated to 2000 chars, `row_count`, `duration_ms`, `truncated`, `error`/`reason`). `GET /clusters/{id}/queries` lists recent runs (own user; superuser sees all). Frontend `/clusters/[id]/history` page. Per-row detail (text, runtime, rows returned, error if any). Decision in slice 4: either add a dedicated `query_runs` table for fast lookups, or read directly from `audit_log` with a JSONB index. The audit log path is simpler and already populated; the table path is faster at high volumes. Probably start with audit_log + monitor.
 
-- **Slice 4 — query history surface.** New `query_runs` table; `POST /clusters/{id}/queries` writes a row before sending to CH; `GET /clusters/{id}/queries` lists recent runs (own user vs all for superuser). Frontend `/clusters/[id]/history` page. Per-row detail (text, runtime, rows returned, error if any).
-- **Slice 5 — read execution + parser.** `hoiho/clickhouse/parser.py` using `sqlglot` (ClickHouse dialect): rejects anything that isn't a single SELECT (or `SELECT ... FORMAT`), no DDL/DML/SYSTEM. `POST /clusters/{id}/query` validates → connects via stored credential → returns rows JSON. Frontend `/clusters/[id]/query` page with editor (textarea for v1) + result table (CSV-style for v1, real DataTable lands in slice 6).
+## Then — slices 6, 7, 8 sequentially
+
+### Slice 6-8 substitutions for SHOW / EXPLAIN (ADR-0008)
+
+The parser does not accept `SHOW` or `EXPLAIN` in v1, so any feature that would naturally reach for them must use the documented substitute. Slices 6-8 use the `system.*` tables for everything:
+
+- **Slice 6 — schema browser** (`/clusters/[id]/databases`, `/clusters/[id]/databases/[db]/[table]`): never `SHOW DATABASES` / `SHOW TABLES` / `SHOW CREATE TABLE`. Use `SELECT name FROM system.databases`, `SELECT name FROM system.tables WHERE database = {db:String}`, `SELECT create_table_query FROM system.tables WHERE database = {db:String} AND name = {t:String}`. Column metadata via `system.columns`.
+- **Slice 7 — fleet dashboard** (cross-cluster overview): per-cluster summaries via `system.parts` aggregates, `system.replicas`, `system.mutations` filtered for `is_done=0`. No SHOW.
+- **Slice 8 — node detail**: `system.processes` for running queries, `system.query_log` (when enabled) for recent queries, `system.replication_queue` for replica state. No EXPLAIN ESTIMATE — cost gating happens post-hoc by reading `read_rows` / `read_bytes` from `system.query_log` keyed on the audited `query_id` (slice 5 writes that to the audit row).
+
+If a slice 6-8 design draft proposes `SHOW` / `EXPLAIN`, it's a flag to fix the brief, not a flag to revisit ADR-0008.
 
 ## Blocked
 
@@ -49,6 +69,7 @@ _(nothing)_
 - **ADR-0005** — `sqlglot` (ClickHouse dialect) for the SELECT-only parser. No regex.
 - **ADR-0006** — Self-hosted Material Symbols Outlined + text fonts; no Google Fonts CDN at runtime.
 - **ADR-0007** — Next.js 16 + Tailwind 4 (CSS-first via `@theme`). Fallback path documented.
+- **ADR-0008** — `SHOW` and `EXPLAIN` deferred pending sqlglot CH dialect improvements. Tracks [tobymao/sqlglot#7548](https://github.com/tobymao/sqlglot/issues/7548). Refines ADR-0005.
 
 ## How to update this file
 

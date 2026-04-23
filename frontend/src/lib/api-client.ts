@@ -195,3 +195,26 @@ export async function testConnection(id: string): Promise<TestConnectionOut> {
     method: "POST",
   });
 }
+
+// ---------- queries ----------
+
+export type QueryColumn = { name: string; type: string };
+
+export type QueryOut = {
+  columns: QueryColumn[];
+  rows: unknown[][];
+  row_count: number;
+  duration_ms: number;
+  query_id: string;
+  truncated: boolean;
+};
+
+export async function runQuery(
+  clusterId: string,
+  sql: string,
+): Promise<QueryOut> {
+  return jsonFetch<QueryOut>(`/clusters/${clusterId}/query`, {
+    method: "POST",
+    body: JSON.stringify({ sql }),
+  });
+}

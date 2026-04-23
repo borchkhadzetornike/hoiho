@@ -16,6 +16,27 @@ The cost of a bad test is higher than of no test. A bad test locks in implementa
 
 Prefer the first. Survives refactors.
 
+## Invariant tests (safety-critical surfaces)
+
+Behaviour tests pin "for input X, output Y". Some properties are too important to leave to behaviour coverage alone — they're structural rules about the *code* that any future refactor must preserve. For safety-critical modules, add an **invariant test** alongside the behaviour ones. It encodes the rule, not a sample of its outputs.
+
+Examples landed:
+
+- **`hoiho.crypto` — module emits no log records** (`tests/test_crypto.py::test_crypto_module_never_logs_plaintext_or_key`). Captures records during encrypt/decrypt and asserts zero originate from `hoiho.crypto.*`. The structural property is "the module imports no logger"; the test just enforces it.
+- **`hoiho.crypto` — error messages don't echo key/token** (`tests/test_crypto.py::test_error_messages_never_leak_key_or_token`). `str(CryptoError)` must not contain plaintext, ciphertext, or key bytes. Catches a future "helpful error message" PR.
+- **`hoiho.clickhouse.parser` — exactly one acceptance path** (`tests/test_parser_invariants.py::test_validate_select_has_zero_return_statements`). AST-walk over `validate_select` asserts zero `Return` nodes; the only accept is the implicit None at end-of-function. Catches an early `return` that would smuggle in a second accept past later checks.
+- **`hoiho.api.cluster_schemas.ClusterOut` — model field set is frozen** (`tests/test_clusters_invariants.py::test_cluster_out_schema_fields`). Forces "let's add a useful field" PRs to be deliberate. Companion test confirms the JSON form never contains the plaintext password OR the ciphertext bytes (substring-checked + recursive walk over parsed JSON).
+
+Common shapes — reach for these when building one:
+
+- **Module emits no log records / imports no logger.** `inspect.getsource()` + string check, plus runtime `caplog` on a representative call path.
+- **Function has N return paths** (typically N=0 or N=1). `ast.walk()` over the function body counting `Return` nodes.
+- **Serialized object contains no sensitive string.** Substring scan on `model_dump_json()` plus a recursive walk on the parsed JSON. Test with the sensitive value placed in the most-likely-to-leak field (e.g. "the bytes of `ro_password_ct` ARE the plaintext").
+- **Model field set is frozen.** `assert set(Model.model_fields) == {...}`. Forces a PR conversation when the shape changes.
+- **Error message contains no input fragments.** `assert needle not in str(exc)` for a curated set of injection probes that the function would reject.
+
+Add one when the module is the kind of thing where a quiet behavioural change ships a security or correctness regression. Crypto, parser, response-model boundaries that promise to omit a field — those are the targets.
+
 ## Backend: pytest
 
 ### Layout

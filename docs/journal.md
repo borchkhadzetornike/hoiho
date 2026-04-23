@@ -16,6 +16,48 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 5 complete: SELECT-only execution
+
+**Who:** Claude Code (main thread), Tornike approving via mid-slice parser checkpoint + end-of-slice review.
+**What:** Read-only query execution end-to-end — sqlglot-based parser (slice 5's safety-critical surface), execution wrapper around clickhouse-connect with `readonly=2`, `POST /clusters/{id}/query` route with audit, and frontend `/clusters/[id]/query` page with editor + result table. Backend 146/146 green, frontend 22/22, ruff/mypy/lint/build all clean. Two ADR-0005 deviations + one upstream issue + one new ADR.
+
+**Mid-slice checkpoint — parser.** `hoiho/clickhouse/parser.py` exposes `validate_select(sql)` and `validate_identifier(name)`. Defence-in-depth structure: (1) sqlglot AST top-level allow-list (`Select`, `Describe`, `Union`, `Intersect`, `Except`); (2) descendant deny-list (`Insert`, `Update`, `Delete`, `Create`, `Drop`, `Alter`, `TruncateTable`, `Detach`, `Grant`, `Revoke`, `Command`); (3) regex on the canonical SQL (after sqlglot round-trip drops comments) for `SETTINGS`/`FORMAT`/`INTO OUTFILE`/`INTO DUMPFILE`; (4) regex on original input for `INTO OUTFILE/DUMPFILE` only (paranoia belt). 94 tests pass: 67 behavior, 4 invariant, 19 hypothesis-property cases (random-SELECT-accepts × 200 + write-payload-injected × 500). Zero explicit `return` statements in `validate_select` — the structural single-accept-path invariant.
+
+**ADR-0005 deviation #1 — SHOW and EXPLAIN deferred.** sqlglot 30.6.0's CH dialect parses both as `Command`, sqlglot's catch-all for unknown syntax. Allowing `Command` would also accept SYSTEM/RENAME/ATTACH/OPTIMIZE; rejecting `Command` blocks SHOW/EXPLAIN as collateral damage. Picked the safe option and filed [ADR-0008](decisions/0008-show-explain-deferred.md) + upstream [tobymao/sqlglot#7548](https://github.com/tobymao/sqlglot/issues/7548). Slices 6-8 use `system.tables` / `system.columns` / `system.query_log` instead of SHOW/EXPLAIN; verification noted in `docs/status.md` § Slice 6-8 substitutions and `skills/clickhouse` updated.
+
+**ADR-0005 deviation #2 — all SETTINGS rejected, not just write-enabling ones.** sqlglot drops the SETTINGS clause from the AST in some positions (`SELECT * FROM t SETTINGS max_threads=4` parses to a clean `Select` with no Settings node visible), so "reject only `readonly=0`" is unenforceable. Only safe rule: any SETTINGS keyword in the canonical SQL is a reject. Same reasoning extended to `FORMAT` clauses. Documented in the parser module docstring + here; no separate ADR — the journal entry is authoritative per Tornike.
+
+**Execution wrapper (`hoiho/clickhouse/executor.py`).** `execute_query(cluster, sql, *, query_id, timeout_secs, row_cap)` validates → decrypts cluster password → opens an async clickhouse-connect client with `settings={"readonly": 2, "max_execution_time": <timeout>, "query_id": <uuid>}` → runs the query → returns a `QueryResult` (columns + rows + duration + truncated flag). Order is load-bearing: parser runs *before* decrypt (don't invoke Fernet on input we'll reject). Row cap is 10 000; bigger result sets get sliced and `truncated=True`.
+
+**`POST /clusters/{id}/query` route.** Any authenticated user past `must_change_password` (writes are gated by parser + grants regardless of role; gating CRUD by superuser is for cluster *registration*, not query execution). Audit rows for three outcomes: `query_executed` (with row_count, duration_ms, query_id, truncated, sql truncated to 2000 chars), `query_rejected` (parser said no, with rule reason), `query_failed` (cluster/network/decrypt error, with scrubbed driver message). Error responses: 400 READ_ONLY_VIOLATION (parser), 502 QUERY_FAILED (execution), 409 CLUSTER_INACTIVE (soft-deleted), 404 CLUSTER_NOT_FOUND.
+
+**Two gotchas (added to existing slice-2 / slice-3 list):**
+
+1. **clickhouse-connect's `query_id` is a `settings={"query_id": …}` parameter, not a top-level kwarg.** Tried `client.query(sql, query_id=str(query_id))` — `TypeError: AsyncClient.query() got an unexpected keyword argument 'query_id'`. The driver's `query()` signature has `settings: Optional[Dict[str, Any]]`; pass `query_id` through there. Pinned in code comment.
+
+2. **`ClickHouseType.column_types` returns objects whose `str()` is the default object repr, not the type name.** `column_types[0].name` is the right pull (`"UInt8"`, `"String"`, `"Nullable(Int64)"`). Guard with `getattr(t, "name", None) or str(t)` for forward compat. Pinned in code comment.
+
+3. **Same `get_session` rollback gotcha as slice 2.** Audit rows written before `raise HTTPException(...)` get rolled back unless we explicitly `await session.commit()` first. Bit me again on the QUERY_REJECTED / QUERY_FAILED paths. Now the executor handler does `await session.commit()` in both error branches, with a code comment pointing back at the slice-2 journal entry. This is the third time this pattern has bitten — worth promoting to a deps.py helper or context manager in a follow-up slice.
+
+**Frontend `/clusters/[id]/query` page.** Server Component fetches the cluster (404→notFound, redirect-to-login if no session). Client `QueryRunner` renders a `<Textarea>` editor + Run button (Cmd/Ctrl+Enter shortcut) + result `<Card>` with column types as the secondary line of each header cell. `Truncated`/`row count`/`duration` badges. Error path renders the `ApiError.code` as a Badge plus the message in a monospace block. Zero "exotic" UI — slice-1 primitives only; no DataTable yet (deferred to slice 6).
+
+**Sidebar:** added a Query link from the cluster list row pointing to `/clusters/[id]/query` (icon: `terminal`).
+
+**End-of-slice asks landed:**
+
+- **`docs/runbooks/dev-reset.md`** documents the volume-nuke discipline (added in housekeeping commit; lesson from slice-3 E2E surprise-DB-state).
+- **`skills/testing` invariant-testing section** added: cites crypto log-silence + crypto error-leak + parser single-acceptance-path + cluster password-leak as the four examples; documents the common shapes ("module emits no log records", "function has N return paths", "serialized object contains no sensitive string", "model field set is frozen", "error message contains no input fragments"). 5 examples → 5 patterns; small enough to read in a sitting, big enough to be useful.
+
+**Verification:**
+
+- Backend pytest **146/146** (was 40 after slice 3; +94 parser + +12 query route). `ruff check`, `mypy --strict` clean across 38 source files.
+- Frontend Vitest 22/22 (no new tests this slice — the parser is the safety-critical surface, exercised exhaustively by backend tests; QueryRunner is straightforward client glue), `pnpm type-check`, `pnpm lint`, `pnpm build` all clean. New route in build output: `/clusters/[id]/query`.
+- E2E via curl on the live compose stack: full forced-change flow → register cluster → SELECT count(\*) returns 1000 rows in 3ms → SELECT * FROM demo.events ORDER BY ts DESC LIMIT 3 returns 3 typed rows → INSERT/multi-statement/SETTINGS readonly=0/SHOW TABLES all return 400 READ_ONLY_VIOLATION with rule-naming messages → audit log shows 2 query_executed + 4 query_rejected.
+
+**Next:** slice 4 (query history) is the obvious next move — schema is `query_runs (id, user_id, cluster_id, query_id, sql_first_2000, started_at, duration_ms, row_count, status, error_message?)`, half of which is already in the audit log. v1 is "GET /clusters/{id}/queries lists rows" + a `/clusters/[id]/history` page. Slices 6-8 (schema browser / fleet dashboard / node detail) follow per the plan in `docs/status.md`.
+
+---
+
 ## 2026-04-23 — housekeeping after slice 3 E2E: surprise-DB-state lesson
 
 **What happened.** During slice-3 E2E verification, the admin login with the documented seed password (`change-me-please-12plus`) failed with `INVALID_CREDENTIALS`. The DB volume had been preserved across the rebuild, so the admin row still carried whatever password the slice-2 E2E ended with — not the seed value documented in `.env`. To get the E2E unblocked I generated an argon2 hash for `e2e-slice-3-temp-pw` and wrote it directly into `users.password_hash` via `psql`. The E2E then ran clean.

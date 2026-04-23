@@ -49,6 +49,11 @@ class AuditEventType(StrEnum):
     CLUSTER_UPDATED = "cluster_updated"
     CLUSTER_DELETED = "cluster_deleted"
     CLUSTER_TEST_CONNECTION = "cluster_test_connection"
+    # Query execution surface (slice 5). REJECTED = parser said no;
+    # FAILED = parser ok but cluster/network/decrypt failed; EXECUTED = ran.
+    QUERY_EXECUTED = "query_executed"
+    QUERY_REJECTED = "query_rejected"
+    QUERY_FAILED = "query_failed"
 
 
 class ClusterTier(StrEnum):

@@ -1,6 +1,6 @@
 ---
 name: clickhouse
-description: Use whenever writing or reviewing code that talks to ClickHouse — query construction, the SELECT-only parser, `system.*` tables, schema inspection, parameterized queries via `clickhouse-connect`, `FORMAT JSON`, `EXPLAIN ESTIMATE`, cost gating. Also covers the cluster-registration model and where read-only enforcement lives. Load for any task that touches the query path.
+description: Use whenever writing or reviewing code that talks to ClickHouse — query construction, the SELECT-only parser (ADR-0005 + ADR-0008), `system.*` tables, schema introspection, parameterized queries via `clickhouse-connect`, post-hoc cost gating via `system.query_log`. Also covers the cluster-registration model and where read-only enforcement lives. Load for any task that touches the query path.
 ---
 
 # ClickHouse conventions
@@ -13,7 +13,7 @@ This is the single most safety-critical surface in hoiho. Read all of it.
 
 If you're writing code that touches ClickHouse and you aren't sure both layers apply, stop. Re-read `CLAUDE.md` and `skills/security-review`.
 
-- **Layer 1 — parser** (`hoiho.clickhouse.parser`): accepts `SELECT`, `DESCRIBE` / `DESC`, `SHOW`, `EXPLAIN`. Rejects everything else. Rejects multi-statement input. Rejects `INTO OUTFILE` / `INTO DUMPFILE`. Rejects comments that could hide statements in edge-case parsers. Rejects `SETTINGS` clauses that expand capability (e.g. `readonly=0`).
+- **Layer 1 — parser** (`hoiho.clickhouse.parser`): accepts `SELECT`, `DESCRIBE` / `DESC`, and the set-operator wrappers (`UNION`/`INTERSECT`/`EXCEPT`). Rejects everything else, including `SHOW` and `EXPLAIN` (deferred to v2 — ADR-0008; sqlglot CH dialect parses both as `Command`, indistinguishable from `SYSTEM`/`RENAME`/`ATTACH`/`OPTIMIZE`). Rejects multi-statement input. Rejects `INTO OUTFILE` / `INTO DUMPFILE`. Rejects all `SETTINGS` and `FORMAT` clauses (sqlglot drops them silently from the AST in some positions, so total rejection is the only safe rule — journal 2026-04-23). Rejects every write verb anywhere in the AST.
 - **Layer 2 — grants**: hoiho connects to each cluster as a user with `GRANT SELECT ON *.* TO hoiho_ro` and nothing else. Operators provision this user when they register a cluster.
 
 ## Driver: `clickhouse-connect`
@@ -92,20 +92,22 @@ Full cheat sheet with common queries: [references/system-tables.md](references/s
 ## Output format
 
 - For programmatic reads: use the driver's `query` / `query_rows_stream` / `query_df`. Don't parse raw TSV unless you have a reason.
-- For cost estimation before running a big query: `EXPLAIN ESTIMATE SELECT ...` returns rows-to-read and bytes-to-read. Useful to gate long-running queries.
+- **No `EXPLAIN ESTIMATE` from hoiho in v1** — the parser rejects it (ADR-0008). For cost gating, do it after the fact via `system.query_log` reads (`read_rows`, `read_bytes` per `query_id`) or skip cost estimation for v1. Direct ad-hoc DBA-on-the-cluster usage is unaffected; this is only about the hoiho query path.
 
 ## Parser layer: what it rejects
 
 The parser is the application-level gate. It must reject:
 
-- Any statement whose top-level keyword isn't one of: `SELECT`, `WITH ... SELECT`, `DESCRIBE` / `DESC`, `SHOW`, `EXPLAIN`.
+- Any statement whose top-level keyword isn't one of: `SELECT`, `WITH ... SELECT`, `DESCRIBE` / `DESC`, or a set-operator wrapper (`UNION` / `INTERSECT` / `EXCEPT` between SELECTs).
+- `SHOW` and `EXPLAIN` (v2 — ADR-0008). Substitutes documented in the ADR; in short, use `system.tables` / `system.columns` for schema introspection and `system.query_log` for post-hoc cost.
 - Multi-statement input (two or more statements separated by `;`).
 - `INTO OUTFILE`, `INTO DUMPFILE`.
-- `SYSTEM ...` commands (even read-ish ones — out of scope for v1).
-- `SETTINGS` clauses that could re-enable writes (e.g. `SETTINGS readonly=0`).
-- Queries that reference `INSERT`, `ALTER`, `CREATE`, `DROP`, `TRUNCATE`, `RENAME`, `ATTACH`, `DETACH`, `OPTIMIZE`, `KILL`, `GRANT`, `REVOKE` as the leading or a chained statement.
+- `SYSTEM ...`, `RENAME`, `ATTACH`, `OPTIMIZE`, `KILL` — all parse as `Command`, all rejected.
+- All `SETTINGS` clauses (not just `readonly=0` — see journal 2026-04-23 for why total rejection is the only safe rule).
+- All `FORMAT` clauses (clickhouse-connect handles output framing; user-supplied FORMAT is unnecessary and another silent-drop surface).
+- Queries with `INSERT`, `ALTER`, `CREATE`, `DROP`, `TRUNCATE`, `DETACH`, `GRANT`, `REVOKE` anywhere in the AST.
 
-Prefer a real SQL parser (e.g. `sqlparse` as a first pass) plus hoiho-specific rules over regex. Regex will fail on edge cases.
+The implementation is `hoiho.clickhouse.parser.validate_select`. AST validation via sqlglot + a regex pass over the canonical SQL for the silent-drop keywords. **Do not** add a regex-only validator; ADR-0005 explicitly rules that out.
 
 ## Cluster registration model
 
