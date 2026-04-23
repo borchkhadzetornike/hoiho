@@ -10,6 +10,10 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     globals: true,
+    // Playwright specs live under e2e/ and import from @playwright/test —
+    // Vitest can't execute them. Exclude so `pnpm test` picks up unit
+    // tests only; `pnpm test:e2e` runs the Playwright suite.
+    exclude: ["node_modules/**", "e2e/**", ".next/**"],
   },
   resolve: {
     alias: {
