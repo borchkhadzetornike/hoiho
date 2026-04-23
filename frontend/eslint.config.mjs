@@ -15,6 +15,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // @hey-api/openapi-ts generated client — we don't author it.
+    // Our thin wrapper src/lib/api-client.ts is the only file we lint
+    // that imports from here.
+    "src/lib/api/**",
   ]),
 ]);
 

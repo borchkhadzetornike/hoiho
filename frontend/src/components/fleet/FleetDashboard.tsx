@@ -291,9 +291,9 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
         <p className="text-xs text-error font-mono break-words">{c.error}</p>
       ) : null}
 
-      {c.status === "degraded" && c.reasons.length > 0 ? (
+      {c.status === "degraded" && (c.reasons ?? []).length > 0 ? (
         <ul className="text-xs text-status-warn list-disc pl-5">
-          {c.reasons.map((r) => (
+          {(c.reasons ?? []).map((r) => (
             <li key={r}>{r}</li>
           ))}
         </ul>
@@ -303,36 +303,38 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           <dt className="text-on-surface-variant">Probe</dt>
           <dd className="text-on-surface font-mono text-right">
-            {c.checks.probe_ms !== null ? `${c.checks.probe_ms} ms` : "—"}
+            {c.checks.probe_ms !== null && c.checks.probe_ms !== undefined
+              ? `${c.checks.probe_ms} ms`
+              : "—"}
           </dd>
 
           <dt className="text-on-surface-variant">RO replicas</dt>
           <dd
             className={`font-mono text-right ${
-              c.checks.replicas_readonly > 0 ? "text-status-warn" : "text-on-surface"
+              (c.checks.replicas_readonly ?? 0) > 0 ? "text-status-warn" : "text-on-surface"
             }`}
           >
-            {c.checks.replicas_readonly}
+            {c.checks.replicas_readonly ?? 0}
           </dd>
 
           <dt className="text-on-surface-variant">Queue retries</dt>
           <dd
             className={`font-mono text-right ${
-              c.checks.queue_max_num_tries >= 10
+              (c.checks.queue_max_num_tries ?? 0) >= 10
                 ? "text-status-warn"
                 : "text-on-surface"
             }`}
           >
-            {c.checks.queue_max_num_tries}
+            {c.checks.queue_max_num_tries ?? 0}
           </dd>
 
           <dt className="text-on-surface-variant">Stuck mutations</dt>
           <dd
             className={`font-mono text-right ${
-              c.checks.mutations_stuck > 0 ? "text-status-warn" : "text-on-surface"
+              (c.checks.mutations_stuck ?? 0) > 0 ? "text-status-warn" : "text-on-surface"
             }`}
           >
-            {c.checks.mutations_stuck}
+            {c.checks.mutations_stuck ?? 0}
           </dd>
         </dl>
       ) : null}

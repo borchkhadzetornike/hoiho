@@ -146,12 +146,12 @@ export default async function DatabasePage({
   );
 }
 
-function formatCount(n: number | null): string {
+function formatCount(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   return n.toLocaleString();
 }
 
-function formatBytes(n: number | null): string {
+function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB", "PB"];

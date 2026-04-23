@@ -137,8 +137,8 @@ function MetricsPanel({
   metrics,
   error,
 }: {
-  metrics: NodeMetrics | null;
-  error: string | null;
+  metrics: NodeMetrics | null | undefined;
+  error: string | null | undefined;
 }) {
   return (
     <Card surface="low" className="p-5">
@@ -161,7 +161,9 @@ function MetricsPanel({
             </dd>
             <dt className="text-on-surface-variant">Load (1 min)</dt>
             <dd className="text-on-surface font-mono text-right">
-              {metrics.load_1min !== null ? metrics.load_1min.toFixed(2) : "—"}
+              {metrics.load_1min !== null && metrics.load_1min !== undefined
+                ? metrics.load_1min.toFixed(2)
+                : "—"}
             </dd>
             <dt className="text-on-surface-variant">Disk used</dt>
             <dd className="text-on-surface font-mono text-right">
@@ -178,8 +180,8 @@ function ErrorsPanel({
   errors,
   error,
 }: {
-  errors: ErrorRow[] | null;
-  error: string | null;
+  errors: ErrorRow[] | null | undefined;
+  error: string | null | undefined;
 }) {
   return (
     <Card surface="low" className="p-5">
@@ -235,8 +237,8 @@ function MergesPanel({
   error,
   className,
 }: {
-  merges: MergeRow[] | null;
-  error: string | null;
+  merges: MergeRow[] | null | undefined;
+  error: string | null | undefined;
   className?: string;
 }) {
   return (
@@ -290,8 +292,8 @@ function QueuePanel({
   error,
   className,
 }: {
-  queue: ReplicationQueueRow[] | null;
-  error: string | null;
+  queue: ReplicationQueueRow[] | null | undefined;
+  error: string | null | undefined;
   className?: string;
 }) {
   return (
@@ -350,7 +352,7 @@ function QueuePanel({
 
 // ---------- helpers (same as overview) ----------
 
-function formatBytes(n: number | null): string {
+function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB", "PB"];
@@ -363,7 +365,7 @@ function formatBytes(n: number | null): string {
   return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
 }
 
-function formatDuration(secs: number | null): string {
+function formatDuration(secs: number | null | undefined): string {
   if (secs === null || secs === undefined) return "—";
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
@@ -373,8 +375,12 @@ function formatDuration(secs: number | null): string {
   return `${m}m`;
 }
 
-function formatDiskUsage(total: number | null, available: number | null): string {
-  if (total === null || available === null) return "—";
+function formatDiskUsage(
+  total: number | null | undefined,
+  available: number | null | undefined,
+): string {
+  if (total === null || total === undefined) return "—";
+  if (available === null || available === undefined) return "—";
   const used = total - available;
   const pct = Math.round((used / total) * 100);
   return `${formatBytes(used)} / ${formatBytes(total)} (${pct}%)`;

@@ -16,6 +16,24 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 9 opening: silent cross-cutting debt (lesson for v2 planning)
+
+Slice 9's triage surfaced three things that nobody owned and nobody caught:
+
+1. **`@hey-api/openapi-ts` codegen never ran.** ADR-0004 (slice 0) committed to a generated TypeScript client. The config file and `pnpm run generate-api` script landed in slice 0. But the actual run — the thing that materialises `frontend/src/lib/api/` and makes the ADR true — never happened. A hand-rolled `api-client.ts` has been the client for eight slices. The ADR has been silently violated since slice 2, when `api-client.ts` first shipped.
+2. **Playwright never installed despite `skills/testing` assuming it.** The testing skill documents Playwright as the frontend E2E tool; `frontend/package.json` has zero references. Every slice had "verify end-to-end" items, but none of them required Playwright, so it got skipped every time.
+3. **README frozen at pre-slice-1.** The 41-line root README says "App state in SQLite" (it's Postgres — ADR-0001), "Next.js 15 + shadcn/ui + TanStack Query" (Next 16 + our own tokens + server components — ADR-0007), "Backend and frontend are not yet scaffolded" (eight shipped slices ago). No feature slice needed it to be accurate, so it rotted.
+
+**The pattern: cross-cutting concerns need an explicit slice owner or they accumulate as silent debt.**
+
+A feature slice fails loudly when *its* work is incomplete. A cross-cutting concern fails silently — the feature ships, the slice closes green, and the debt rolls forward invisibly. CI, generated artifacts, cross-stack test tooling, docs, deploy pipelines, upgrade scripts — all of them have this shape. None of them fail a feature-slice build because they aren't in the feature-slice checklist.
+
+For v2 planning: every slice with cross-cutting work should name an explicit owner-slice for each concern, or that concern goes in an always-rolling "maintenance slice" that runs alongside feature slices and is the default home for anything that doesn't fit elsewhere. The maintenance-slice pattern is probably lighter weight than forcing feature slices to do cross-cutting janitorial work.
+
+Not fixing v1's maintenance-slice structure now — we're at slice 9. Noting the pattern so v2 doesn't repeat it.
+
+---
+
 ## 2026-04-23 — slice 8 complete: L2 cluster overview + L3 node detail
 
 **Who:** Claude Code (main thread), Tornike approving via end-of-slice checkpoint.

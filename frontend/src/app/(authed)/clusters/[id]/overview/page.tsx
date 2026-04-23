@@ -139,8 +139,8 @@ function ResourcesPanel({
   resources,
   error,
 }: {
-  resources: ResourcesSummary | null;
-  error: string | null;
+  resources: ResourcesSummary | null | undefined;
+  error: string | null | undefined;
 }) {
   return (
     <Card surface="low" className="p-5">
@@ -163,7 +163,9 @@ function ResourcesPanel({
             </dd>
             <dt className="text-on-surface-variant">Load (1 min)</dt>
             <dd className="text-on-surface font-mono text-right">
-              {resources.load_1min !== null ? resources.load_1min.toFixed(2) : "—"}
+              {resources.load_1min !== null && resources.load_1min !== undefined
+                ? resources.load_1min.toFixed(2)
+                : "—"}
             </dd>
             <dt className="text-on-surface-variant">Disk used</dt>
             <dd className="text-on-surface font-mono text-right">
@@ -187,8 +189,8 @@ function ReplicationPanel({
   replication,
   error,
 }: {
-  replication: ReplicationSummary | null;
-  error: string | null;
+  replication: ReplicationSummary | null | undefined;
+  error: string | null | undefined;
 }) {
   return (
     <Card surface="low" className="p-5">
@@ -204,32 +206,32 @@ function ReplicationPanel({
             <dt className="text-on-surface-variant">Readonly replicas</dt>
             <dd
               className={`font-mono text-right ${
-                replication.readonly_replicas > 0 ? "text-status-warn" : "text-on-surface"
+                (replication.readonly_replicas ?? 0) > 0 ? "text-status-warn" : "text-on-surface"
               }`}
             >
-              {replication.readonly_replicas}
+              {replication.readonly_replicas ?? 0}
             </dd>
             <dt className="text-on-surface-variant">Queue size</dt>
             <dd className="text-on-surface font-mono text-right">
-              {replication.queue_size}
+              {replication.queue_size ?? 0}
             </dd>
             <dt className="text-on-surface-variant">Queue max retries</dt>
             <dd
               className={`font-mono text-right ${
-                replication.queue_max_num_tries >= 10
+                (replication.queue_max_num_tries ?? 0) >= 10
                   ? "text-status-warn"
                   : "text-on-surface"
               }`}
             >
-              {replication.queue_max_num_tries}
+              {replication.queue_max_num_tries ?? 0}
             </dd>
             <dt className="text-on-surface-variant">Stuck mutations</dt>
             <dd
               className={`font-mono text-right ${
-                replication.stuck_mutations > 0 ? "text-status-warn" : "text-on-surface"
+                (replication.stuck_mutations ?? 0) > 0 ? "text-status-warn" : "text-on-surface"
               }`}
             >
-              {replication.stuck_mutations}
+              {replication.stuck_mutations ?? 0}
             </dd>
           </dl>
         ) : null}
@@ -245,8 +247,8 @@ function NodesPanel({
   className,
 }: {
   clusterId: string;
-  nodes: NodeRow[] | null;
-  error: string | null;
+  nodes: NodeRow[] | null | undefined;
+  error: string | null | undefined;
   className?: string;
 }) {
   return (
@@ -317,8 +319,8 @@ function ProcessesPanel({
   error,
   className,
 }: {
-  processes: ProcessRow[] | null;
-  error: string | null;
+  processes: ProcessRow[] | null | undefined;
+  error: string | null | undefined;
   className?: string;
 }) {
   return (
@@ -374,7 +376,7 @@ function userTone(user: string): BadgeTone {
   return user.startsWith("hoiho_") ? "secondary" : "neutral";
 }
 
-function formatBytes(n: number | null): string {
+function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB", "PB"];
@@ -387,7 +389,7 @@ function formatBytes(n: number | null): string {
   return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
 }
 
-function formatDuration(secs: number | null): string {
+function formatDuration(secs: number | null | undefined): string {
   if (secs === null || secs === undefined) return "—";
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
@@ -397,8 +399,12 @@ function formatDuration(secs: number | null): string {
   return `${m}m`;
 }
 
-function formatDiskUsage(total: number | null, available: number | null): string {
-  if (total === null || available === null) return "—";
+function formatDiskUsage(
+  total: number | null | undefined,
+  available: number | null | undefined,
+): string {
+  if (total === null || total === undefined) return "—";
+  if (available === null || available === undefined) return "—";
   const used = total - available;
   const pct = Math.round((used / total) * 100);
   return `${formatBytes(used)} / ${formatBytes(total)} (${pct}%)`;
