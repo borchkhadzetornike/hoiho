@@ -64,3 +64,7 @@ logs/
 
 # Scratch space for reviewer output — not a source-of-truth doc
 docs/review/
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/

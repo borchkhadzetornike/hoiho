@@ -34,17 +34,19 @@ You'll be bounced to `/change-password` — forced on first login (ADR-0002). Pi
 
 ### Keys
 
-Two secrets have to be real strings, not the `.env.example` placeholders:
+`./scripts/gen-keys.sh` uses `openssl rand` to generate both secrets and writes them into a fresh `.env`. Idempotent: it refuses to overwrite an existing `.env` — rotating `HOIHO_DB_ENCRYPTION_KEY` invalidates every stored cluster credential (see `docs/runbooks/crypto-key-rotation.md`).
+
+If you'd rather set the keys by hand:
 
 ```bash
-# HOIHO_SECRET_KEY — session cookie signing. Any URL-safe 32+ bytes.
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+# HOIHO_SECRET_KEY — session cookie signing. 32+ urlsafe-base64 bytes.
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
 
-# HOIHO_DB_ENCRYPTION_KEY — Fernet key for cluster ro_passwords at rest.
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# HOIHO_DB_ENCRYPTION_KEY — Fernet key, 32 bytes urlsafe-base64 with padding.
+openssl rand -base64 32 | tr '+/' '-_'
 ```
 
-Paste each into `.env` replacing the `replace-me-with-...` placeholders. The backend refuses to start with a missing or malformed Fernet key (`init_cipher()` in the FastAPI lifespan — see ADR-0002 amendment + `docs/runbooks/crypto-key-rotation.md`).
+Paste into `.env` replacing the `replace-me-with-...` placeholders. The backend refuses to start with a missing or malformed Fernet key (`init_cipher()` in the FastAPI lifespan — ADR-0002 amendment).
 
 ## Walkthrough (every surface in one pass)
 
