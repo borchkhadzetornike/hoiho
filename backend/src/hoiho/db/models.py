@@ -44,6 +44,20 @@ class AuditEventType(StrEnum):
     LOGOUT = "logout"
     PASSWORD_CHANGED = "password_changed"
     PASSWORD_RESET = "password_reset"
+    # Cluster lifecycle + credential probes (slice 3).
+    CLUSTER_CREATED = "cluster_created"
+    CLUSTER_UPDATED = "cluster_updated"
+    CLUSTER_DELETED = "cluster_deleted"
+    CLUSTER_TEST_CONNECTION = "cluster_test_connection"
+
+
+class ClusterTier(StrEnum):
+    """Environment tier. Free-form "other" escape hatch kept deliberately."""
+
+    DEV = "dev"
+    STAGING = "staging"
+    PROD = "prod"
+    OTHER = "other"
 
 
 class User(Base):
@@ -90,6 +104,38 @@ class SessionRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     ip: Mapped[str | None] = mapped_column(String(64), default=None)
     user_agent: Mapped[str | None] = mapped_column(String(512), default=None)
+
+
+class Cluster(Base):
+    """Registered ClickHouse cluster.
+
+    The read-only password is stored as a Fernet token in ``ro_password_ct``
+    (ciphertext). The plaintext never touches disk or a log line — see
+    ``hoiho.crypto`` and ``docs/runbooks/crypto-key-rotation.md``.
+
+    Soft-delete is modelled by ``is_active = False``; audit-log rows with FK
+    RESTRICT wouldn't tolerate a real DELETE anyway.
+    """
+
+    __tablename__ = "clusters"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    tier: Mapped[str] = mapped_column(String(20))
+    # URL shape: scheme://host:port — no path, no credentials inline. The
+    # ``ro_user`` + ``ro_password_ct`` pair is applied at connect time.
+    ro_url: Mapped[str] = mapped_column(String(512))
+    ro_user: Mapped[str] = mapped_column(String(80))
+    ro_password_ct: Mapped[bytes] = mapped_column(LargeBinary)
+    notes: Mapped[str | None] = mapped_column(String(500), default=None)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_by: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class AuditLog(Base):

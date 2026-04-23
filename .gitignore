@@ -49,6 +49,7 @@ Desktop.ini
 # Claude Code — commit settings.json, ignore per-machine overrides
 .claude/settings.local.json
 .claude/agent-memory-local/
+.claude/scheduled_tasks.lock
 
 # hoiho runtime state (SQLite)
 data/

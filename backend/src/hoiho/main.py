@@ -20,9 +20,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
 from hoiho.api import auth as auth_api
+from hoiho.api import clusters as clusters_api
 from hoiho.api import me as me_api
 from hoiho.auth.passwords import hash_password
 from hoiho.config import Settings, get_settings
+from hoiho.crypto import init_cipher
 from hoiho.db.engine import AsyncSessionLocal, engine
 from hoiho.db.models import Role, User
 
@@ -68,8 +70,14 @@ async def _seed_initial_superuser(s: Settings) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Startup: seed the initial superuser. Shutdown: dispose the engine."""
+    """Startup: validate the Fernet key, seed the initial superuser.
+
+    ``init_cipher()`` runs first and loudly: if ``HOIHO_DB_ENCRYPTION_KEY``
+    is missing or malformed we refuse to come up, instead of booting "healthy"
+    and 500-ing on the first cluster-CRUD request. See ``hoiho.crypto``.
+    """
     log.info("hoiho starting up")
+    init_cipher()
     await _seed_initial_superuser(settings)
     try:
         yield
@@ -90,6 +98,7 @@ app.add_middleware(
 
 app.include_router(auth_api.router)
 app.include_router(me_api.router)
+app.include_router(clusters_api.router)
 
 
 @app.exception_handler(Exception)

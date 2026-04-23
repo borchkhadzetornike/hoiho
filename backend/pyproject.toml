@@ -52,6 +52,12 @@ plugins = ["pydantic.mypy"]
 module = "testcontainers.*"
 ignore_missing_imports = true
 
+# clickhouse-connect doesn't ship a py.typed marker yet. We keep our own
+# probe wrapper narrowly-typed; the driver stays untyped at its boundary.
+[[tool.mypy.overrides]]
+module = "clickhouse_connect.*"
+ignore_missing_imports = true
+
 # Test fixtures are notoriously tedious to fully type (AsyncIterator yields,
 # pytest's dynamic fixture composition). Keep mypy checking tests/ but relax
 # the "must annotate every def" rules. Production code under src/hoiho stays

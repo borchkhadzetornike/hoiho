@@ -32,17 +32,38 @@ from alembic.config import Config as AlembicConfig  # noqa: E402
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 
 
+# Fernet key for the test run only. Regenerated each session — the key is
+# irrelevant to test outcomes (what we verify is "encrypt+decrypt round-trip
+# works and no plaintext leaks"), so a fresh random key every run is fine.
+from cryptography.fernet import Fernet as _Fernet  # noqa: E402
+
+_TEST_FERNET_KEY = _Fernet.generate_key().decode("ascii")
+
+
+# Populate required HOIHO_* env vars at conftest *import time*, EXCEPT
+# ``HOIHO_DATABASE_URL`` — that one is set by ``postgres_url`` when the
+# testcontainer comes up. Keeping it unset at import time is intentional:
+# it means any test module that accidentally triggers
+# ``hoiho.db.engine`` load at collection time fails fast with a clear
+# error, rather than silently binding the engine to a placeholder URL
+# that nothing can connect to.
+os.environ.setdefault("HOIHO_SECRET_KEY", "test-secret-key-not-for-production-use")
+os.environ.setdefault("HOIHO_DB_ENCRYPTION_KEY", _TEST_FERNET_KEY)
+os.environ.setdefault("HOIHO_INITIAL_SUPERUSER_EMAIL", "admin@example.test")
+os.environ.setdefault("HOIHO_INITIAL_SUPERUSER_PASSWORD", "test-password-1234567890")
+os.environ.setdefault("HOIHO_ALLOWED_ORIGINS", "http://localhost:3000")
+os.environ.setdefault("HOIHO_COOKIE_SECURE", "false")
+
+
 def _set_test_env(database_url: str) -> None:
-    """Populate every required ``HOIHO_*`` env var if missing. Safe to call
-    multiple times — uses ``setdefault`` except for the DB URL which must match
-    the running container."""
+    """Overwrite HOIHO_DATABASE_URL to match the running container and clear
+    the ``get_settings`` cache so the new URL is picked up."""
     os.environ["HOIHO_DATABASE_URL"] = database_url
-    os.environ.setdefault("HOIHO_SECRET_KEY", "test-secret-key-not-for-production-use")
-    os.environ.setdefault("HOIHO_DB_ENCRYPTION_KEY", "test-db-encryption-key-placeholder-0000")
-    os.environ.setdefault("HOIHO_INITIAL_SUPERUSER_EMAIL", "admin@example.test")
-    os.environ.setdefault("HOIHO_INITIAL_SUPERUSER_PASSWORD", "test-password-1234567890")
-    os.environ.setdefault("HOIHO_ALLOWED_ORIGINS", "http://localhost:3000")
-    os.environ.setdefault("HOIHO_COOKIE_SECURE", "false")
+    # Invalidate cached Settings so subsequent ``get_settings()`` calls use
+    # the real DSN rather than the placeholder set above.
+    from hoiho.config import get_settings
+
+    get_settings.cache_clear()
 
 
 @pytest.fixture(scope="session")
@@ -80,7 +101,10 @@ async def _truncate_between_tests(postgres_url: str, db_engine) -> AsyncIterator
 
     async with db_engine.begin() as conn:
         await conn.execute(
-            text("TRUNCATE TABLE audit_log, sessions, users RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE TABLE clusters, audit_log, sessions, users "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     yield
 

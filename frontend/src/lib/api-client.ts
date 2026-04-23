@@ -105,3 +105,93 @@ export async function changePassword(input: {
     body: JSON.stringify(input),
   });
 }
+
+// ---------- clusters ----------
+
+export type ClusterTier = "dev" | "staging" | "prod" | "other";
+
+export type ClusterOut = {
+  id: string;
+  name: string;
+  tier: string;
+  ro_url: string;
+  ro_user: string;
+  notes: string | null;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ClusterListOut = {
+  clusters: ClusterOut[];
+};
+
+export type ClusterCreateIn = {
+  name: string;
+  tier: ClusterTier;
+  ro_url: string;
+  ro_user: string;
+  ro_password: string;
+  notes?: string | null;
+};
+
+export type ClusterUpdateIn = Partial<{
+  name: string;
+  tier: ClusterTier;
+  ro_url: string;
+  ro_user: string;
+  ro_password: string;
+  notes: string | null;
+  is_active: boolean;
+}>;
+
+export type CheckOut = { ok: boolean; detail: string };
+export type TestConnectionOut = {
+  ok: boolean;
+  tcp: CheckOut;
+  auth: CheckOut;
+  grants: CheckOut;
+};
+
+export async function listClusters(cookieHeader?: string): Promise<ClusterListOut> {
+  return jsonFetch<ClusterListOut>("/clusters", {
+    headers: cookieHeader ? { cookie: cookieHeader } : {},
+  });
+}
+
+export async function getCluster(
+  id: string,
+  cookieHeader?: string,
+): Promise<ClusterOut> {
+  return jsonFetch<ClusterOut>(`/clusters/${id}`, {
+    headers: cookieHeader ? { cookie: cookieHeader } : {},
+  });
+}
+
+export async function createCluster(input: ClusterCreateIn): Promise<ClusterOut> {
+  return jsonFetch<ClusterOut>("/clusters", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateCluster(
+  id: string,
+  input: ClusterUpdateIn,
+): Promise<ClusterOut> {
+  return jsonFetch<ClusterOut>(`/clusters/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteCluster(id: string): Promise<ClusterOut> {
+  return jsonFetch<ClusterOut>(`/clusters/${id}`, { method: "DELETE" });
+}
+
+export async function testConnection(id: string): Promise<TestConnectionOut> {
+  return jsonFetch<TestConnectionOut>(`/clusters/${id}/test-connection`, {
+    method: "POST",
+  });
+}

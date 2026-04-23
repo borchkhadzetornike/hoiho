@@ -16,6 +16,42 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-23 — slice 3 complete: cluster management
+
+**Who:** Claude Code (main thread), Tornike approving via mid-slice Fernet checkpoint + end-of-slice review.
+**What:** Cluster registry with at-rest credential encryption, RBAC-gated CRUD, three-check connection probe (TCP / auth / grants), and frontend list / new / edit / delete pages with a Run Probe button. 40/40 backend tests green; 16/16 frontend tests; ruff + mypy --strict + ESLint + tsc + Vitest + Next build all clean.
+
+**Mid-slice checkpoint — Fernet layer (`hoiho/crypto.py`).** Six tests: roundtrip; key-mismatch raises CryptoError loudly; init refuses missing key; init refuses malformed key (uses the literal `.env.example` placeholder string); module logs zero records and no log line at any level/logger leaks plaintext or key; CryptoError messages don't echo token/key. Module is intentionally log-free (no logger imported) — the structural property is the guarantee, the tests just pin it. Wired `init_cipher()` into FastAPI lifespan so startup fails before serving requests if the env var is bad.
+
+**Schema + migration.** Alembic `0002_add_clusters.py` creates `clusters` (UUID PK, `name` unique, `tier` text, `ro_url`, `ro_user`, `ro_password_ct BYTEA`, `notes`, `is_active`, `created_by` FK users RESTRICT, timestamps). FK RESTRICT mirrors `audit_log` — soft-delete users, never hard-delete with history.
+
+**Cluster routes (`/clusters/*`).** `GET` (any user past the `must_change_password` gate), `POST/PATCH/DELETE` (superuser only). DELETE is soft (`is_active = False`). PATCH partially updates; passing `ro_password` rotates the stored ciphertext. Audit rows for CREATED/UPDATED/DELETED/TEST_CONNECTION; the UPDATED detail records *which* fields changed (`changed_fields: ["ro_password", "notes"]`) but never the new password value.
+
+**Three-check probe (`hoiho/clickhouse/probe.py`).** TCP via `asyncio.open_connection` with timeout; auth via `clickhouse_connect.get_async_client(...).query("SELECT 1")`; grants via `SHOW GRANTS FOR CURRENT_USER()` parsed for any of the 15 write verbs in `_WRITE_GRANTS` (INSERT, ALTER, CREATE, DROP, …). On grants failure, the response detail names the verb(s) found — `"User has write grants: INSERT. Revoke write access on the cluster before registering — hoiho refuses to use a credential that can mutate data."`. This is the second of CLAUDE.md's two-layer safety guarantee (the SELECT parser is the first layer, lands in slice 5).
+
+**Grant-audit verified live.** `tests/test_clickhouse_probe.py` runs against the compose ClickHouse when `HOIHO_TEST_CH_URL` is set. `hoiho_ro` (SELECT-only) passes all three checks; `hoiho_rw` (SELECT + INSERT on default.*) passes 1 and 2, fails 3 with `"INSERT"` named in the message — exactly per Tornike's brief. Two extra negative-path tests: wrong password fails check 2; unreachable host fails check 1. Latter doesn't need live CH.
+
+**Password-leak invariant test (`tests/test_clusters_invariants.py`).** Three pins: (1) ClusterOut JSON serialized from a row whose ciphertext bytes ARE the plaintext does not contain the plaintext anywhere — substring-checked on raw JSON and recursively on parsed JSON values; (2) ciphertext-only doesn't leak either; (3) `ClusterOut.model_fields.keys()` matches a frozen set, so a future "let's add a useful field" PR fails this test on purpose. Same caliber as the crypto module's "never logs plaintext" test — invariant, not behavior.
+
+**Schema split.** Pulled `ClusterOut` and friends out of `hoiho/api/clusters.py` into `hoiho/api/cluster_schemas.py` so the invariant test can import the response model without transitively pulling `hoiho.db.engine` (which calls `get_settings()` at module load). Without this split, importing the test file at pytest collection time triggered an engine bind to a placeholder URL, breaking subsequent tests that needed the real URL. Conftest now also intentionally does NOT set `HOIHO_DATABASE_URL` at module level — that gap enforces "no test imports trigger engine load at collection" as a structural rule.
+
+**Gotcha — `MissingGreenlet` on async UPDATE with `onupdate=func.now()`.** PATCH and DELETE handlers were failing in tests with `sqlalchemy.exc.MissingGreenlet` even though the assertions were correct. Root cause: SQLAlchemy 2.0 async + `Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())` causes the attribute to be marked expired after flush. Accessing it (e.g. via `ClusterOut.from_row(row)`) triggers an implicit refresh SELECT, which auto-flushes any pending state (the audit-log INSERT we hadn't committed yet), and the auto-flush bridge dies with MissingGreenlet. Fix: assign `cluster.updated_at = datetime.now(timezone.utc)` in the handler before flush — explicit Python-side timestamp, no implicit refresh. Same applies to anything using `onupdate` server-side defaults in async SQLA. Pinned in code via comment, flagged here so future code review catches the pattern.
+
+**Conftest test-only Fernet key.** `_TEST_FERNET_KEY = Fernet.generate_key().decode("ascii")` regenerated at conftest import. Random per session — irrelevant to test outcomes since we verify properties (round-trip, no leaks), not exact ciphertext bytes. Live `.env` got a real Fernet key generated via the venv's Python and written via file I/O so the key never echoed to stdout or this conversation.
+
+**Frontend.** `/clusters` (list, any user; "Add cluster" button only for superusers), `/clusters/new` (superuser, server-redirects regular users to `/clusters` — the backend re-checks anyway), `/clusters/[id]/edit` (form + connection probe panel + soft-delete button). `ClusterForm` uses react-hook-form + zod with two schemas: create requires `ro_password`, edit makes it optional (omit = keep existing). `TestConnectionPanel` calls `POST /clusters/{id}/test-connection`, renders three rows with `StatusDot` per check + the structured `detail` line. Sidebar got a real `/clusters` shipping link (replaces the old "Coming soon" placeholder) and `/me` was promoted from "Coming soon" to "shipped".
+
+**Crypto-key-rotation runbook (`docs/runbooks/crypto-key-rotation.md`).** v1 explicitly does not implement rotation; runbook gives a one-off offline pseudocode (decrypt-all-old → re-encrypt-all-new → swap env var) plus the three operational steps a script wouldn't capture (stop the backend, snapshot the DB, audit via the connection probe). New `docs/runbooks/` folder.
+
+**Verification at the end of slice 3:**
+- Backend: 40 pytest tests pass (37 unit + 3 ClickHouse-integration when `HOIHO_TEST_CH_URL=http://localhost:8123` is set), `ruff check` clean, `mypy --strict` clean across 31 source files.
+- Frontend: 16 Vitest tests, `pnpm type-check` clean, `pnpm lint` 0 errors 0 warnings, `pnpm build` produced an optimized bundle including `/clusters`, `/clusters/new`, `/clusters/[id]/edit`.
+- Live compose: backend rebuild, `init_cipher()` runs in lifespan and the container stays healthy with the real Fernet key in `.env`.
+
+**Next:** slice 4 — query history surface (lands in parallel with slice 5's read-only execution path; 4's wireframes already exist in `.design/`). Or slice 5 — ClickHouse SELECT execution + `sqlglot` parser as the first safety layer (the runtime side of the same guarantee `clickhouse_probe` enforces at registration time). Either way, the cluster spine is in place.
+
+---
+
 ## 2026-04-22 — slice 1 complete: design foundation
 
 **Who:** Claude Code (main thread), Tornike approving.
