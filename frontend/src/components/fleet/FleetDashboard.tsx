@@ -11,9 +11,17 @@ import {
   ApiError,
   type FleetClusterOut,
   type FleetOut,
+  type FleetRollups,
   type FleetStatus,
   getFleet,
 } from "@/lib/api-client";
+import {
+  type MetricTone,
+  probeTone,
+  queueRetriesTone,
+  readonlyReplicasTone,
+  stuckMutationsTone,
+} from "@/lib/fleet-thresholds";
 
 const REFRESH_OPTIONS_SECS = [5, 10, 30, 60, 300] as const;
 const DEFAULT_REFRESH_SECS = 10;
@@ -205,36 +213,115 @@ function SummaryTile({ fleet }: { fleet: FleetOut }) {
   const healthy = fleet.healthy;
   const degraded = fleet.degraded;
   const down = fleet.down;
+  // The backend always emits rollups (default_factory), but the hey-api
+  // schema marks the field optional since it has a default. Guard with a
+  // zeroed fallback so the UI is defensible against an older backend.
+  const rollups: FleetRollups = fleet.rollups ?? {
+    active_queries: 0,
+    nodes: 0,
+    bytes_on_disk: 0,
+    stuck_mutations: 0,
+  };
 
   const allHealthy = total > 0 && healthy === total;
 
   return (
     <Card
       surface={allHealthy ? "low" : "default"}
-      className="p-6 flex items-center justify-between gap-6 flex-wrap"
+      className="p-6 flex flex-col gap-5"
     >
-      <div>
-        <p className="text-xs uppercase tracking-widest text-on-surface-variant">
-          Fleet
-        </p>
-        <p className="mt-1 font-headline text-4xl font-bold text-on-surface">
-          {healthy}
-          <span className="text-on-surface-variant/60 text-2xl">/{total}</span>
-        </p>
-        <p className="mt-1 text-sm text-on-surface-variant">
-          {total === 0
-            ? "no clusters"
-            : allHealthy
-            ? "all healthy"
-            : "healthy"}
-        </p>
+      <div className="flex items-center justify-between gap-6 flex-wrap">
+        <div>
+          <p className="text-xs uppercase tracking-widest text-on-surface-variant">
+            Fleet
+          </p>
+          <p className="mt-1 font-headline text-4xl font-bold text-on-surface">
+            {healthy}
+            <span className="text-on-surface-variant/60 text-2xl">/{total}</span>
+          </p>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            {total === 0
+              ? "no clusters"
+              : allHealthy
+                ? "all healthy"
+                : "healthy"}
+          </p>
+        </div>
+        <div className="flex items-center gap-4">
+          <StatCell count={degraded} label="degraded" tone="warn" />
+          <StatCell count={down} label="down" tone="error" />
+        </div>
       </div>
-      <div className="flex items-center gap-4">
-        <StatCell count={degraded} label="degraded" tone="warn" />
-        <StatCell count={down} label="down" tone="error" />
-      </div>
+      {total > 0 ? <RollupStrip rollups={rollups} /> : null}
     </Card>
   );
+}
+
+/**
+ * Fleet-wide operational rollups. Sums across clusters whose probe
+ * succeeded; down clusters contribute 0. "Any stuck" gets a danger tint
+ * because a non-zero stuck-mutation count is always worth an operator
+ * glance — matches the per-card treatment (1.3).
+ */
+function RollupStrip({ rollups }: { rollups: FleetRollups }) {
+  const stuck = rollups.stuck_mutations ?? 0;
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-on-surface">
+      <RollupTile label="Active queries" value={String(rollups.active_queries ?? 0)} />
+      <RollupTile label="Nodes" value={String(rollups.nodes ?? 0)} />
+      <RollupTile label="Data under mgmt" value={formatBytes(rollups.bytes_on_disk ?? 0)} />
+      <RollupTile
+        label="Stuck mutations"
+        value={String(stuck)}
+        tone={stuck > 0 ? "danger" : "quiet"}
+      />
+    </div>
+  );
+}
+
+function RollupTile({
+  label,
+  value,
+  tone = "quiet",
+}: {
+  label: string;
+  value: string;
+  tone?: MetricTone;
+}) {
+  return (
+    <div
+      className={cn(
+        "rounded-md border border-outline-variant/40 bg-surface-container-low px-3 py-2",
+        tone === "danger" && "border-error/40 bg-error/10",
+        tone === "warn" && "border-status-warn/40 bg-status-warn/5",
+      )}
+    >
+      <p className="text-[10px] uppercase tracking-wider text-on-surface-variant">
+        {label}
+      </p>
+      <p className={cn("mt-0.5 font-mono tabular-nums text-xl font-bold", toneText(tone))}>
+        {value}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Humanise a byte count for the rollup tile. Binary units (1 KiB = 1024)
+ * match ClickHouse's own formatReadableSize — operators who cross-check
+ * won't see a drift between the two.
+ */
+function formatBytes(n: number): string {
+  if (n <= 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  const precision = v >= 100 || i === 0 ? 0 : v >= 10 ? 1 : 2;
+  return `${v.toFixed(precision)} ${units[i]}`;
 }
 
 function StatCell({
@@ -383,26 +470,28 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
       {c.status !== "down" ? (
         // Metrics in a 2x2 grid, dense gaps. Each cell is label (small,
         // muted) over value (bold, right-aligned). Half the vertical
-        // height of the previous 4-row dl list.
+        // height of the previous 4-row dl list. Tone is driven by the
+        // thresholds module (see @/lib/fleet-thresholds).
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           <MetricCell
             label="Probe"
             value={formatProbe(c.checks.probe_ms)}
+            tone={probeTone(c.checks.probe_ms)}
           />
           <MetricCell
             label="RO replicas"
             value={String(c.checks.replicas_readonly ?? 0)}
-            warn={(c.checks.replicas_readonly ?? 0) > 0}
+            tone={readonlyReplicasTone(c.checks.replicas_readonly)}
           />
           <MetricCell
             label="Queue retries"
             value={String(c.checks.queue_max_num_tries ?? 0)}
-            warn={(c.checks.queue_max_num_tries ?? 0) >= 10}
+            tone={queueRetriesTone(c.checks.queue_max_num_tries)}
           />
           <MetricCell
             label="Stuck muts"
             value={String(c.checks.mutations_stuck ?? 0)}
-            warn={(c.checks.mutations_stuck ?? 0) > 0}
+            tone={stuckMutationsTone(c.checks.mutations_stuck)}
           />
         </div>
       ) : null}
@@ -435,25 +524,31 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
 function MetricCell({
   label,
   value,
-  warn = false,
+  tone = "quiet",
 }: {
   label: string;
   value: string;
-  warn?: boolean;
+  tone?: MetricTone;
 }) {
   return (
     <div className="flex items-baseline justify-between gap-2">
       <span className="text-on-surface-variant">{label}</span>
-      <span
-        className={cn(
-          "font-mono tabular-nums",
-          warn ? "text-status-warn" : "text-on-surface",
-        )}
-      >
+      <span className={cn("font-mono tabular-nums", toneText(tone))}>
         {value}
       </span>
     </div>
   );
+}
+
+function toneText(tone: MetricTone): string {
+  switch (tone) {
+    case "danger":
+      return "text-error";
+    case "warn":
+      return "text-status-warn";
+    case "quiet":
+      return "text-on-surface";
+  }
 }
 
 function formatProbe(probeMs: number | null | undefined): string {

@@ -83,7 +83,19 @@ async def test_fleet_with_no_clusters_returns_empty_summary(
     r = await client.get("/fleet")
     assert r.status_code == 200
     body = r.json()
-    assert body == {"clusters": [], "total": 0, "healthy": 0, "degraded": 0, "down": 0}
+    assert body == {
+        "clusters": [],
+        "total": 0,
+        "healthy": 0,
+        "degraded": 0,
+        "down": 0,
+        "rollups": {
+            "active_queries": 0,
+            "nodes": 0,
+            "bytes_on_disk": 0,
+            "stuck_mutations": 0,
+        },
+    }
 
 
 async def test_fleet_excludes_soft_deleted_clusters(
@@ -206,3 +218,89 @@ async def test_fleet_summary_counts_add_up(
     assert body["healthy"] + body["degraded"] + body["down"] == 3
     assert body["down"] >= 1
     assert body["healthy"] >= 2
+
+
+# ---------- rollups ----------
+
+
+async def test_fleet_rollups_always_present_even_with_no_clusters(
+    client: AsyncClient, admin_user: User
+) -> None:
+    """Response shape contract: rollups is not an optional field."""
+    await _login(client, admin_user.email, "correct-horse-battery-1")
+    body = (await client.get("/fleet")).json()
+    assert body["rollups"] == {
+        "active_queries": 0,
+        "nodes": 0,
+        "bytes_on_disk": 0,
+        "stuck_mutations": 0,
+    }
+
+
+@skip_without_ch
+async def test_fleet_rollups_sum_over_ok_clusters_dead_contributes_zero(
+    client: AsyncClient, admin_user: User, db_session: AsyncSession
+) -> None:
+    """Rollup aggregation with one dead cluster.
+
+    The brief pins this: a dead cluster must contribute 0 to each rollup,
+    the endpoint still returns 200, and the live cluster's signals still
+    aggregate. Concretely: ``nodes`` on a live CH is >= 1 (it has itself
+    in system.clusters), so adding a bogus cluster must not drop nodes
+    below the single-cluster value.
+    """
+    assert _CH_URL is not None
+    # Single live cluster baseline.
+    await _seed_cluster(db_session, admin_user, name="f-rollup-live", ro_url=_CH_URL)
+    await _login(client, admin_user.email, "correct-horse-battery-1")
+    live_only = (await client.get("/fleet")).json()
+    assert live_only["rollups"]["nodes"] >= 1, live_only["rollups"]
+    baseline_nodes = live_only["rollups"]["nodes"]
+    baseline_bytes = live_only["rollups"]["bytes_on_disk"]
+    assert baseline_bytes > 0, live_only["rollups"]
+
+    # Same live cluster plus a bogus DOWN cluster. The live sum should be
+    # unchanged; the bogus cluster contributes 0.
+    await _seed_cluster(
+        db_session,
+        admin_user,
+        name="f-rollup-dead",
+        ro_url="http://host.invalid:8123",
+    )
+    body = (await client.get("/fleet")).json()
+    assert body["total"] == 2
+    assert body["down"] >= 1
+    # ``nodes`` is count(DISTINCT host_name) — stable across probes.
+    assert body["rollups"]["nodes"] == baseline_nodes
+    # ``bytes_on_disk`` drifts between probes (CH does background merges
+    # and writes query_log on every request). The invariant is "dead
+    # cluster added 0", not "nothing changed" — so we allow a small drift
+    # window and assert we haven't lost the live cluster's contribution
+    # entirely (which would be the failure mode if down-cluster poisoned
+    # the sum).
+    assert body["rollups"]["bytes_on_disk"] >= baseline_bytes // 2, {
+        "baseline": baseline_bytes,
+        "with_dead": body["rollups"]["bytes_on_disk"],
+    }
+    # stuck_mutations is a signal, not an invariant of the live cluster —
+    # we just assert it's a non-negative int and the field is present.
+    assert isinstance(body["rollups"]["stuck_mutations"], int)
+    assert body["rollups"]["stuck_mutations"] >= 0
+
+
+@skip_without_ch
+async def test_fleet_rollups_active_queries_excludes_hoiho_meta_queries(
+    client: AsyncClient, admin_user: User, db_session: AsyncSession
+) -> None:
+    """Hoiho's own probes hit ``system.*`` — they'd inflate active_queries
+    by (clusters × signals) every poll if not filtered. Sanity bound:
+    idle fleet against a single cluster should report a small number,
+    not double-digits."""
+    assert _CH_URL is not None
+    await _seed_cluster(db_session, admin_user, name="f-rollup-meta", ro_url=_CH_URL)
+    await _login(client, admin_user.email, "correct-horse-battery-1")
+    body = (await client.get("/fleet")).json()
+    # Idle CH may have 0 or 1 user query in flight; the meta-filter must
+    # keep us well below the number of hoiho signal queries (~6 per
+    # cluster).
+    assert body["rollups"]["active_queries"] < 6, body["rollups"]

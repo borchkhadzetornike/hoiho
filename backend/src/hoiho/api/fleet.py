@@ -54,6 +54,28 @@ _QUEUE_MAX_TRIES_THRESHOLD = 10
 _STUCK_MUTATION_MINUTES = 15
 
 
+# ---------- meta-query filter ----------
+#
+# Fleet rollups sum ``system.processes`` row counts across clusters, but
+# hoiho's own probes sit in that table too (every signal query IS a
+# ``system.*`` read). Counting them would inflate "active queries" by the
+# number of clusters times the number of signals every poll. Mirror the
+# slice-8 node-detail panel filter so counts exclude meta-queries.
+_META_QUERY_FILTER = " AND ".join(
+    f"query NOT LIKE '%FROM {table}%'"
+    for table in (
+        "system.processes",
+        "system.clusters",
+        "system.replicas",
+        "system.replication_queue",
+        "system.mutations",
+        "system.parts",
+        "system.asynchronous_metrics",
+        "system.metrics",
+    )
+)
+
+
 # ---------- response models ----------
 
 
@@ -98,12 +120,44 @@ class FleetClusterOut(BaseModel):
     )
 
 
+class FleetRollups(BaseModel):
+    """Fleet-wide operational sums across clusters whose probe succeeded.
+
+    Clusters in ``down`` contribute 0 to each metric — the signal is
+    unavailable, not negative. Per-signal failure inside a successful
+    probe also contributes 0 (mirrors the slice-7 fleet-probe rule).
+    """
+
+    active_queries: int = Field(0, description="Sum of non-meta system.processes rows.")
+    nodes: int = Field(
+        0,
+        description=(
+            "Sum of distinct host_name in system.clusters across OK-probe clusters. "
+            "Replicas in the same shard count separately."
+        ),
+    )
+    bytes_on_disk: int = Field(
+        0, description="Sum of system.parts.bytes_on_disk where active=1."
+    )
+    stuck_mutations: int = Field(
+        0,
+        description=(
+            "Sum of mutations_stuck across OK-probe clusters "
+            f"(is_done=0 AND create_time older than {_STUCK_MUTATION_MINUTES} min)."
+        ),
+    )
+
+
 class FleetOut(BaseModel):
     clusters: list[FleetClusterOut]
     total: int
     healthy: int
     degraded: int
     down: int
+    rollups: FleetRollups = Field(
+        default_factory=FleetRollups,
+        description="Fleet-wide sums across clusters that responded to probe.",
+    )
 
 
 # ---------- route ----------
@@ -136,6 +190,10 @@ async def fleet(
     )
 
     clusters_out: list[FleetClusterOut] = []
+    # Rollups accumulate across clusters whose probe succeeded. Down or
+    # exception-raising clusters contribute 0 — per slice-7 "failed signal
+    # counts as 0, not 'unknown'" rule.
+    rollups = FleetRollups()
     for cluster, result in zip(active_clusters, results, strict=True):
         if isinstance(result, BaseException):
             # Defensive — should not happen because _probe_cluster catches
@@ -144,8 +202,15 @@ async def fleet(
             clusters_out.append(
                 _down_row(cluster, f"internal error: {type(result).__name__}")
             )
-        else:
-            clusters_out.append(_to_out(cluster, result))
+            continue
+        clusters_out.append(_to_out(cluster, result))
+        if result.ok:
+            rollups = FleetRollups(
+                active_queries=rollups.active_queries + result.active_queries,
+                nodes=rollups.nodes + result.nodes,
+                bytes_on_disk=rollups.bytes_on_disk + result.bytes_on_disk,
+                stuck_mutations=rollups.stuck_mutations + result.mutations_stuck,
+            )
 
     by_status = {"healthy": 0, "degraded": 0, "down": 0}
     for c in clusters_out:
@@ -156,6 +221,7 @@ async def fleet(
         healthy=by_status["healthy"],
         degraded=by_status["degraded"],
         down=by_status["down"],
+        rollups=rollups,
     )
 
 
@@ -169,6 +235,12 @@ class _ProbeResult:
     replicas_readonly: int
     queue_max_num_tries: int
     mutations_stuck: int
+    # Rollup-only signals. Not surfaced per-cluster in the response — they
+    # contribute to the fleet-wide summary tile. On ``ok=False`` these are
+    # zero and the cluster simply doesn't contribute to the sums.
+    active_queries: int
+    nodes: int
+    bytes_on_disk: int
     error: str | None
     reasons: list[str]
 
@@ -187,6 +259,9 @@ async def _probe_cluster(cluster: Cluster, *, timeout_secs: float) -> _ProbeResu
             replicas_readonly=0,
             queue_max_num_tries=0,
             mutations_stuck=0,
+            active_queries=0,
+            nodes=0,
+            bytes_on_disk=0,
             error=f"probe exceeded {timeout_secs}s.",
             reasons=[],
         )
@@ -197,6 +272,9 @@ async def _probe_cluster(cluster: Cluster, *, timeout_secs: float) -> _ProbeResu
             replicas_readonly=0,
             queue_max_num_tries=0,
             mutations_stuck=0,
+            active_queries=0,
+            nodes=0,
+            bytes_on_disk=0,
             error=f"{type(exc).__name__}: {_scrub(str(exc))}",
             reasons=[],
         )
@@ -212,6 +290,9 @@ async def _probe_cluster_inner(cluster: Cluster, *, timeout_secs: float) -> _Pro
             replicas_readonly=0,
             queue_max_num_tries=0,
             mutations_stuck=0,
+            active_queries=0,
+            nodes=0,
+            bytes_on_disk=0,
             error=_scrub(str(exc)),
             reasons=[],
         )
@@ -228,16 +309,28 @@ async def _probe_cluster_inner(cluster: Cluster, *, timeout_secs: float) -> _Pro
             replicas_readonly=0,
             queue_max_num_tries=0,
             mutations_stuck=0,
+            active_queries=0,
+            nodes=0,
+            bytes_on_disk=0,
             error=_scrub(str(exc)),
             reasons=[],
         )
 
-    # At this point probe is OK. Run the three signal queries concurrently
+    # At this point probe is OK. Run per-cluster signal queries concurrently
     # against this same client. On individual failure, the signal defaults
-    # to 0 and a reason is added — we don't escalate to ``down`` because
-    # the probe itself succeeded.
+    # to 0 and (for status signals) a reason is added — we don't escalate
+    # to ``down`` because the probe itself succeeded. The last three are
+    # rollup-only signals: they feed fleet-wide sums, not per-cluster
+    # status.
     try:
-        ro, queue, stuck = await asyncio.gather(
+        (
+            ro,
+            queue,
+            stuck,
+            active_queries,
+            nodes,
+            bytes_on_disk,
+        ) = await asyncio.gather(
             _query_scalar_or_zero(
                 client,
                 "SELECT count() FROM system.replicas WHERE is_readonly = 1",
@@ -252,6 +345,18 @@ async def _probe_cluster_inner(cluster: Cluster, *, timeout_secs: float) -> _Pro
                     "SELECT count() FROM system.mutations WHERE is_done = 0 "
                     f"AND create_time < now() - INTERVAL {_STUCK_MUTATION_MINUTES} MINUTE"
                 ),
+            ),
+            _query_scalar_or_zero(
+                client,
+                f"SELECT count() FROM system.processes WHERE {_META_QUERY_FILTER}",
+            ),
+            _query_scalar_or_zero(
+                client,
+                "SELECT count(DISTINCT host_name) FROM system.clusters",
+            ),
+            _query_scalar_or_zero(
+                client,
+                "SELECT coalesce(sum(bytes_on_disk), 0) FROM system.parts WHERE active = 1",
             ),
         )
     finally:
@@ -271,6 +376,9 @@ async def _probe_cluster_inner(cluster: Cluster, *, timeout_secs: float) -> _Pro
         replicas_readonly=ro,
         queue_max_num_tries=queue,
         mutations_stuck=stuck,
+        active_queries=active_queries,
+        nodes=nodes,
+        bytes_on_disk=bytes_on_disk,
         error=None,
         reasons=reasons,
     )

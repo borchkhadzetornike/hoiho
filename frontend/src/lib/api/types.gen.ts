@@ -334,6 +334,46 @@ export type FleetOut = {
      * Down
      */
     down: number;
+    /**
+     * Fleet-wide sums across clusters that responded to probe.
+     */
+    rollups?: FleetRollups;
+};
+
+/**
+ * FleetRollups
+ *
+ * Fleet-wide operational sums across clusters whose probe succeeded.
+ *
+ * Clusters in ``down`` contribute 0 to each metric — the signal is
+ * unavailable, not negative. Per-signal failure inside a successful
+ * probe also contributes 0 (mirrors the slice-7 fleet-probe rule).
+ */
+export type FleetRollups = {
+    /**
+     * Active Queries
+     *
+     * Sum of non-meta system.processes rows.
+     */
+    active_queries?: number;
+    /**
+     * Nodes
+     *
+     * Sum of distinct host_name in system.clusters across OK-probe clusters. Replicas in the same shard count separately.
+     */
+    nodes?: number;
+    /**
+     * Bytes On Disk
+     *
+     * Sum of system.parts.bytes_on_disk where active=1.
+     */
+    bytes_on_disk?: number;
+    /**
+     * Stuck Mutations
+     *
+     * Sum of mutations_stuck across OK-probe clusters (is_done=0 AND create_time older than 15 min).
+     */
+    stuck_mutations?: number;
 };
 
 /**

@@ -16,6 +16,57 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-24 — fleet improvement pass: group 2 (fleet-wide rollups + per-card thresholds)
+
+**Who:** Claude Code, Tornike's brief in `prompt.md`.
+**What:** Added a 4-tile rollup strip to the fleet summary card (active queries, nodes, data under management, stuck mutations), and threshold-based colour on the per-card metric values. Backend extends `_ProbeResult` with three rollup signals read concurrently against the same open CH client as the status signals; `fleet()` aggregates ok-probe clusters into a `FleetRollups` response sub-object. Frontend `@/lib/fleet-thresholds` module owns the constants (probe: warn ≥ 100ms / danger > 500ms, queue retries: warn ≥ 5 / danger > 20, readonly replicas and stuck mutations: danger on any non-zero). One commit: `feat(fleet): fleet-wide rollups + per-card thresholds`.
+
+**Why a frontend constants module, not config.** Brief said "a constants module in the frontend is fine for v1; don't over-engineer into config" — operator-tunable without code gymnastics, and if per-cluster overrides ever appear, we promote the module's shape to a config schema with the same names.
+
+**Meta-query filter extension.** The slice-8 node-detail filter excluded 7 `system.*` tables from `system.processes`. Rollups also read `system.parts`, which meant the filter needed `system.parts` added too — otherwise our own bytes-on-disk probe would show up as an active query on the next poll. Extracted to module-level `_META_QUERY_FILTER` so the list lives in one place.
+
+**Nodes is a sum, not a dedupe.** Brief is explicit: "Replicas in the same shard count separately." In this dev setup all 5 ok-probe clusters point at the same `http://clickhouse:8123` and each reports `count(DISTINCT host_name) = 1`, so the rollup shows "5 nodes." That's the documented behaviour — a production fleet with actual multi-replica clusters gets the sum that operator semantics expect.
+
+**Tests:**
+- `test_fleet_rollups_always_present_even_with_no_clusters` — response shape contract: the field is never omitted.
+- `test_fleet_rollups_sum_over_ok_clusters_dead_contributes_zero` — seed live + dead cluster, assert `nodes` is invariant (stable signal) and `bytes_on_disk` stays within a drift tolerance (CH's own merges and query_log inserts move bytes_on_disk between adjacent probes — initially wrote `==`, pytest failed the first run, re-scoped to a drift bound).
+- `test_fleet_rollups_active_queries_excludes_hoiho_meta_queries` — sanity bound: idle fleet reports < 6 active queries against a single cluster. Without the filter we'd see our own 6 probes per cluster per poll.
+
+**Verification:**
+- Backend pytest: **200/200 passed** (fleet-only: 11/11 including 3 new).
+- Frontend Vitest: **22/22 passed**; `tsc --noEmit` and `eslint` silent.
+- `docs/review/fleet-after.png` captured: rollup strip visible, problem-cluster tint visible, env grouping visible, 2×2 metrics visible, refresh dropdown reads 10s.
+- Not yet run: fresh Playwright golden-path — brief says "should NOT need updates" and the fleet semantics (shape of the endpoint response) are additive-only; existing test selectors aren't touched.
+
+**Learned:**
+- On Windows, Docker Desktop's WSL2 VHD doesn't reclaim space to the host even after `docker builder prune -af`. Freed 16GB inside the VM; Windows C: went from 0B free to 229MB free (not a linear gain). Enough to run tests, but a reminder that on Windows + Docker, disk-full is a two-layer problem.
+- `sum(bytes_on_disk)` is NOT stable across adjacent probes on a live CH. `count(DISTINCT host_name)` is. Pin invariants to the stable signal and bound the noisy one.
+
+**Next:** Checkpoint with Tornike — before/after screenshot + this journal entry. On sign-off, proceed to Group 3 (status transition tracking via audit_log + sparklines from a rolling Postgres buffer).
+
+---
+
+## 2026-04-24 — fleet improvement pass: group 1 (density + visual hierarchy + env grouping)
+
+**Who:** Claude Code, Tornike's brief in `prompt.md`.
+**What:** Four polish changes scoped to `FleetDashboard`. (1) Verified the default refresh interval is 10s per slice-7 brief — it already was; localStorage override intact. (2) Per-card density: `p-5` → `p-4`, 4-row dl → 2×2 metric grid, extracted `MetricCell` helper. Result: 6+ cards fit on a 1080p row. (3) Status-based tint on the card itself — `cardStatusTint()` returns `"ring-1 ring-status-warn/40 bg-status-warn/5"` for degraded and `"ring-2 ring-error/50 bg-error/10"` for down; healthy stays quiet. (4) Env grouping: `ClusterSections` renders prod / staging / dev headings (plus unknown tiers alphabetically after dev), skips empty sections, and when all clusters share one tier falls back to a flat grid without headings. One commit: `feat(fleet): density + visual hierarchy + env grouping + refresh interval fix` (`614af7e`).
+
+**Why tokens-only.** The brief explicitly called out "use existing warning/error tokens, don't invent new colors." Status tint uses `ring-status-warn/40`, `bg-status-warn/5`, `ring-error/50`, `bg-error/10` — all existing Kinetic Precision tokens from the design system. No new hex.
+
+**Single-group-skip rule.** If the registered fleet only contains one tier, `ClusterSections` renders a flat grid without the section heading. Rationale: a lone "DEV · 4" heading with nothing above it adds noise without signal.
+
+**Verification at end of group 1:**
+- `docs/review/fleet-before.png` captured via `e2e/_screenshot.spec.ts` (throwaway helper, deleted at end of pass).
+- Frontend Vitest 22/22 green, `tsc --noEmit` silent, `eslint` silent.
+- Playwright golden-path not re-run — fleet semantics unchanged (no new required UI text, no removed selectors).
+
+**Learned:**
+- Kinetic Precision had `status-warn`, `status-warn/5`, `status-warn/40` tokens already — the ring-on-tint pattern worked without inventing anything. Good design-system discipline paid off here.
+
+**Next:** Group 2 (fleet-wide rollups + per-card thresholds) follows immediately; one checkpoint at the end of group 2 before starting Group 3's architectural work.
+
+---
+
 ## 2026-04-23 — polish-1 complete
 
 Scoped polish pass after v1 ships. Tornike flagged the items in `prompt.md`; I triaged none-in-none-out, split into three commits. Each self-contained and reviewable.
