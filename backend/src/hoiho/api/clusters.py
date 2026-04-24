@@ -20,7 +20,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +42,14 @@ from hoiho.auth.audit import write_audit
 from hoiho.clickhouse.probe import ProbeResult, run_probe
 from hoiho.config import get_settings
 from hoiho.crypto import CryptoError, decrypt, encrypt
-from hoiho.db.models import AuditEventType, Cluster, ClusterTier, User
+from hoiho.db.models import (
+    AuditEventType,
+    Cluster,
+    ClusterProbeHistory,
+    ClusterStatusSnapshot,
+    ClusterTier,
+    User,
+)
 
 router = APIRouter(prefix="/clusters", tags=["clusters"])
 
@@ -197,10 +204,30 @@ async def delete_cluster(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ClusterOut:
     """Soft-delete: flips ``is_active`` to False. Audit-log FK RESTRICT would
-    block a hard DELETE anyway; this keeps history honest."""
+    block a hard DELETE anyway; this keeps history honest.
+
+    Fleet-state cleanup (Group 3 of the fleet-pass, added by Tornike):
+    removes this cluster's rows from ``cluster_status_snapshots`` and
+    ``cluster_probe_history``. A re-registration under the same name
+    therefore starts with a clean slate — no phantom "healthy → healthy"
+    transition on the first probe, no lingering sparkline from a past
+    life. ``audit_log`` rows stay untouched (that's the historical record).
+    """
     cluster = await _require_cluster(session, cluster_id)
     cluster.is_active = False
     cluster.updated_at = datetime.now(timezone.utc)
+    # Wipe rolling fleet state for this cluster. Ordered before flush so
+    # the DELETE and the is_active UPDATE land in one transaction.
+    await session.execute(
+        delete(ClusterStatusSnapshot).where(
+            ClusterStatusSnapshot.cluster_id == cluster.id
+        )
+    )
+    await session.execute(
+        delete(ClusterProbeHistory).where(
+            ClusterProbeHistory.cluster_id == cluster.id
+        )
+    )
     # Capture the response data BEFORE write_audit adds anything pending.
     # This avoids an implicit refresh that would fight autoflush ordering.
     await session.flush()

@@ -308,6 +308,18 @@ export type FleetClusterOut = {
      * Server timestamp of this fetch (for UI 'Xs ago' display).
      */
     checked_at: string;
+    /**
+     * Probe Ms History
+     *
+     * Last 30 probe_ms values for the sparkline, oldest-first. null = failed probe — rendered as a broken segment.
+     */
+    probe_ms_history?: Array<number | null>;
+    /**
+     * Queue Retries History
+     *
+     * Last 30 max(num_tries) values for the sparkline, oldest-first. null = failed probe.
+     */
+    queue_retries_history?: Array<number | null>;
 };
 
 /**
@@ -338,6 +350,44 @@ export type FleetOut = {
      * Fleet-wide sums across clusters that responded to probe.
      */
     rollups?: FleetRollups;
+    /**
+     * Recent Changes
+     *
+     * Last 10 cluster status transitions, newest-first. Sourced from audit_log. Empty on a fresh install.
+     */
+    recent_changes?: Array<FleetRecentChange>;
+};
+
+/**
+ * FleetRecentChange
+ *
+ * One committed cluster_status_changed event.
+ *
+ * Sourced from ``audit_log`` filtered by ``event_type='cluster_status_changed'``.
+ * The frontend uses ``cluster_id`` as the overview link target and ``from_status``/
+ * ``to_status`` to render the transition arrow.
+ */
+export type FleetRecentChange = {
+    /**
+     * At
+     */
+    at: string;
+    /**
+     * Cluster Id
+     */
+    cluster_id: string;
+    /**
+     * Cluster Name
+     */
+    cluster_name: string;
+    /**
+     * From Status
+     */
+    from_status: 'healthy' | 'degraded' | 'down';
+    /**
+     * To Status
+     */
+    to_status: 'healthy' | 'degraded' | 'down';
 };
 
 /**

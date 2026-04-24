@@ -74,6 +74,13 @@ export const createClusterClustersPost = <ThrowOnError extends boolean = false>(
  *
  * Soft-delete: flips ``is_active`` to False. Audit-log FK RESTRICT would
  * block a hard DELETE anyway; this keeps history honest.
+ *
+ * Fleet-state cleanup (Group 3 of the fleet-pass, added by Tornike):
+ * removes this cluster's rows from ``cluster_status_snapshots`` and
+ * ``cluster_probe_history``. A re-registration under the same name
+ * therefore starts with a clean slate — no phantom "healthy → healthy"
+ * transition on the first probe, no lingering sparkline from a past
+ * life. ``audit_log`` rows stay untouched (that's the historical record).
  */
 export const deleteClusterClustersClusterIdDelete = <ThrowOnError extends boolean = false>(options: Options<DeleteClusterClustersClusterIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<DeleteClusterClustersClusterIdDeleteResponses, DeleteClusterClustersClusterIdDeleteErrors, ThrowOnError>({ url: '/clusters/{cluster_id}', ...options });
 
@@ -143,6 +150,16 @@ export const getTableClustersClusterIdDatabasesDbTablesTableGet = <ThrowOnError 
  * Fleet
  *
  * Return status for every active cluster. Never blocks, never raises.
+ *
+ * Side effects (Group 3 of the fleet improvement pass):
+ * - Upserts ``cluster_status_snapshots`` with current status + pending flap buffer.
+ * - Emits ``CLUSTER_STATUS_CHANGED`` audit events on committed transitions
+ * (two-probe gate — see ``_resolve_transition``).
+ * - Inserts one ``cluster_probe_history`` row per cluster per request;
+ * trims to the most recent :data:`_PROBE_HISTORY_LIMIT` per cluster.
+ *
+ * These writes all share the request session; ``get_session``'s commit
+ * runs on normal return.
  */
 export const fleetFleetGet = <ThrowOnError extends boolean = false>(options?: Options<FleetFleetGetData, ThrowOnError>) => (options?.client ?? client).get<FleetFleetGetResponses, FleetFleetGetErrors, ThrowOnError>({ url: '/fleet', ...options });
 

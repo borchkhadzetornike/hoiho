@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { startTransition, useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  startTransition,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
@@ -11,6 +17,7 @@ import {
   ApiError,
   type FleetClusterOut,
   type FleetOut,
+  type FleetRecentChange,
   type FleetRollups,
   type FleetStatus,
   getFleet,
@@ -22,6 +29,7 @@ import {
   readonlyReplicasTone,
   stuckMutationsTone,
 } from "@/lib/fleet-thresholds";
+import { Sparkline, sparklineTitle } from "@/components/fleet/Sparkline";
 
 const REFRESH_OPTIONS_SECS = [5, 10, 30, 60, 300] as const;
 const DEFAULT_REFRESH_SECS = 10;
@@ -141,7 +149,8 @@ export function FleetDashboard({ initial }: FleetDashboardProps) {
         error={error}
       />
       <SummaryTile fleet={fleet} />
-      <ClusterSections clusters={fleet.clusters} />
+      <RecentChangesSection changes={fleet.recent_changes ?? []} />
+      <ClusterSections clusters={fleet.clusters} refreshSecs={refreshSecs} />
       {fleet.clusters.length === 0 ? (
         <Card surface="low" className="p-10 text-center">
           <p className="text-on-surface">No active clusters registered.</p>
@@ -347,6 +356,95 @@ function StatCell({
   );
 }
 
+// ---------- recent changes ----------
+
+/**
+ * Last N committed status transitions, from the audit_log projection on
+ * the /fleet response. Renders above the cluster grid so overnight
+ * changes are the first thing an operator sees.
+ *
+ * Empty state is a one-line reassurance rather than hiding the section:
+ * "No status changes in the last 24 hours" tells the operator the
+ * aggregator is watching and hasn't seen anything transition — absence
+ * of a section could be read as "feature broken".
+ */
+function RecentChangesSection({ changes }: { changes: FleetRecentChange[] }) {
+  return (
+    <section aria-label="Recent changes">
+      <h2 className="text-xs uppercase tracking-widest text-on-surface-variant mb-2">
+        Recent changes
+        {changes.length > 0 ? (
+          <span className="ml-2 text-on-surface-variant/50">
+            · {changes.length}
+          </span>
+        ) : null}
+      </h2>
+      {changes.length === 0 ? (
+        <Card surface="low" className="p-3 text-xs text-on-surface-variant">
+          No status changes in the last 24 hours.
+        </Card>
+      ) : (
+        <Card surface="low" className="p-0 overflow-hidden">
+          <ul className="divide-y divide-outline-variant/30">
+            {changes.map((c, i) => (
+              <li key={`${c.at}-${c.cluster_id}-${i}`}>
+                <RecentChangeRow change={c} />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </section>
+  );
+}
+
+function RecentChangeRow({ change }: { change: FleetRecentChange }) {
+  return (
+    <div className="flex items-center gap-3 px-3 py-2 text-xs">
+      <Link
+        href={`/clusters/${change.cluster_id}/overview`}
+        className="font-bold text-on-surface hover:text-primary-container truncate max-w-[14rem]"
+      >
+        {change.cluster_name}
+      </Link>
+      <span className="flex items-center gap-1 font-mono tabular-nums">
+        <span className={statusText(change.from_status)}>
+          {change.from_status}
+        </span>
+        <span className="text-on-surface-variant/50">→</span>
+        <span className={statusText(change.to_status)}>{change.to_status}</span>
+      </span>
+      <span className="ml-auto text-on-surface-variant">
+        {formatTimeAgo(change.at)}
+      </span>
+    </div>
+  );
+}
+
+function statusText(s: FleetStatus): string {
+  switch (s) {
+    case "healthy":
+      return "text-status-ok";
+    case "degraded":
+      return "text-status-warn";
+    case "down":
+      return "text-error";
+  }
+}
+
+function formatTimeAgo(iso: string): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return "just now";
+  const secs = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  if (secs < 60) return `${secs}s ago`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
 // ---------- env grouping ----------
 
 // Render order: prod first (visually heaviest), then staging, then dev,
@@ -355,7 +453,13 @@ function StatCell({
 // grouping doesn't draw attention to something that isn't there.
 const TIER_ORDER: Record<string, number> = { prod: 0, staging: 1, dev: 2 };
 
-function ClusterSections({ clusters }: { clusters: FleetClusterOut[] }) {
+function ClusterSections({
+  clusters,
+  refreshSecs,
+}: {
+  clusters: FleetClusterOut[];
+  refreshSecs: number;
+}) {
   const groups = groupByTier(clusters);
 
   if (groups.length === 0) return null;
@@ -370,7 +474,7 @@ function ClusterSections({ clusters }: { clusters: FleetClusterOut[] }) {
       >
         {groups[0]!.clusters.map((c) => (
           <li key={c.id}>
-            <ClusterCard c={c} />
+            <ClusterCard c={c} refreshSecs={refreshSecs} />
           </li>
         ))}
       </ul>
@@ -390,7 +494,7 @@ function ClusterSections({ clusters }: { clusters: FleetClusterOut[] }) {
           <ul className="grid gap-3 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
             {g.clusters.map((c) => (
               <li key={c.id}>
-                <ClusterCard c={c} />
+                <ClusterCard c={c} refreshSecs={refreshSecs} />
               </li>
             ))}
           </ul>
@@ -426,8 +530,18 @@ function tierRank(tier: string): number {
 
 // ---------- card ----------
 
-function ClusterCard({ c }: { c: FleetClusterOut }) {
+function ClusterCard({
+  c,
+  refreshSecs,
+}: {
+  c: FleetClusterOut;
+  refreshSecs: number;
+}) {
   const tone: StatusTone = statusToTone(c.status);
+  const probeSeries = c.probe_ms_history ?? [];
+  const queueSeries = c.queue_retries_history ?? [];
+  const probeColor = probeTone(c.checks.probe_ms);
+  const queueColor = queueRetriesTone(c.checks.queue_max_num_tries);
 
   return (
     <Card
@@ -471,12 +585,23 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
         // Metrics in a 2x2 grid, dense gaps. Each cell is label (small,
         // muted) over value (bold, right-aligned). Half the vertical
         // height of the previous 4-row dl list. Tone is driven by the
-        // thresholds module (see @/lib/fleet-thresholds).
+        // thresholds module (see @/lib/fleet-thresholds). Probe + Queue
+        // retries get an inline sparkline — the line's colour tracks the
+        // current value's tone so a spike into the red zone ends red.
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           <MetricCell
             label="Probe"
             value={formatProbe(c.checks.probe_ms)}
-            tone={probeTone(c.checks.probe_ms)}
+            tone={probeColor}
+            sparkline={
+              <Sparkline
+                values={probeSeries}
+                tone={probeColor}
+                width={44}
+                height={14}
+                title={sparklineTitle(probeSeries, "ms", refreshSecs)}
+              />
+            }
           />
           <MetricCell
             label="RO replicas"
@@ -484,9 +609,18 @@ function ClusterCard({ c }: { c: FleetClusterOut }) {
             tone={readonlyReplicasTone(c.checks.replicas_readonly)}
           />
           <MetricCell
-            label="Queue retries"
+            label="Retries"
             value={String(c.checks.queue_max_num_tries ?? 0)}
-            tone={queueRetriesTone(c.checks.queue_max_num_tries)}
+            tone={queueColor}
+            sparkline={
+              <Sparkline
+                values={queueSeries}
+                tone={queueColor}
+                width={44}
+                height={14}
+                title={sparklineTitle(queueSeries, "", refreshSecs)}
+              />
+            }
           />
           <MetricCell
             label="Stuck muts"
@@ -525,16 +659,23 @@ function MetricCell({
   label,
   value,
   tone = "quiet",
+  sparkline,
 }: {
   label: string;
   value: string;
   tone?: MetricTone;
+  sparkline?: ReactNode;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-2">
-      <span className="text-on-surface-variant">{label}</span>
-      <span className={cn("font-mono tabular-nums", toneText(tone))}>
-        {value}
+    <div className="flex items-center justify-between gap-2 min-w-0">
+      <span className="text-on-surface-variant whitespace-nowrap truncate">
+        {label}
+      </span>
+      <span className="flex items-center gap-1.5 min-w-0 shrink-0">
+        {sparkline}
+        <span className={cn("font-mono tabular-nums", toneText(tone))}>
+          {value}
+        </span>
       </span>
     </div>
   );

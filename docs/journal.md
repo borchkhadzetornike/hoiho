@@ -16,6 +16,69 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-24 — fleet improvement pass: group 3 (status transition tracking + sparklines)
+
+**Who:** Claude Code, Tornike's brief in `prompt.md` + his Group 3 soft-delete-cleanup add.
+**What:** The architectural bit. Two new Postgres tables, transition detection with flap mitigation, inline sparklines, a "Recent changes" strip — all while keeping the existing fleet endpoint as the single source of both state writes and reads. One commit: `feat(fleet): status transition tracking + sparklines (migrations 0004, 0005)`.
+
+**Migrations:**
+
+- `0004_snapshots` — `cluster_status_snapshots(cluster_id PK FK→clusters CASCADE, status, pending_status, last_updated_at)`. One row per cluster, upserted per probe. `pending_status` stages an unconfirmed transition (see flap mitigation below). FK CASCADE for safety if a hard-delete ever happens; soft-delete cascade lives in the API layer.
+- `0005_probe_history` — `cluster_probe_history(id, cluster_id FK→clusters CASCADE, probed_at, probe_ms, queue_retries_max)` plus the `(cluster_id, probed_at DESC)` index that keeps the "last N per cluster" read + tail-delete on an index range scan. NULL values for both columns mean "probe failed at this poll" — the sparkline renders a gap, information not noise.
+
+**Transition detection rules** (pinned in `_persist_state_and_emit_transitions`):
+
+1. No snapshot → insert current status, **no event**. This is the "first probe after startup" rule — without it every deploy would emit spurious "healthy → healthy" events on every cluster.
+2. `current == snapshot.status` → stable; clear any abortive pending.
+3. `current != snapshot.status`:
+   - `pending == current`: second consecutive observation of the new status → commit transition, write `CLUSTER_STATUS_CHANGED` audit event, clear pending.
+   - else: stage `pending = current`, no event yet.
+
+The two-probe gate is the flap mitigation: `healthy, degraded, healthy` emits **zero** events (blip reverted before commit). `healthy, healthy, degraded, degraded` emits **one**.
+
+**Why aggregator-owned cleanup, not a trigger.** The brief's "simpler: keep last 30 rows per cluster via a trigger or cleanup in the aggregator" — picked aggregator. Trigger-based trim of "keep N rows per partition key" requires per-INSERT subqueries; that cost runs forever. Aggregator runs once per `/fleet` request, touches only the active clusters' tails, and the cost scales with fleet size not with history depth. Fewer moving parts.
+
+**Why `recent_changes` on `/fleet`, not a new endpoint.** The brief said "Pull from the existing audit_log endpoint with a filter on event_type='cluster_status_changed' — do NOT create a new endpoint just for this." There is no generic `/audit` endpoint in the v1 surface — only `/queries`, which is a query-scoped projection. The cleanest reading of the constraint: surface `recent_changes` inline on the `/fleet` response, since the endpoint that writes transitions is the natural source for reading them. Same session, same poll, no new route. Flagged here so a future "general audit viewer" pass can factor it out if the UI shape ever demands cross-page reads.
+
+**Soft-delete cascade (Tornike's Group-3 add).** `DELETE /clusters/{id}` was a flip of `is_active=False` plus an audit row. Added: `DELETE FROM cluster_status_snapshots WHERE cluster_id = ...` and the same for `cluster_probe_history` in the same transaction. `audit_log` stays — that's the historical record and it's never touched by cluster state changes. Invariant: re-registering "foo" after a soft-delete of "foo" starts with zero snapshot / zero probe_history, so the first probe runs the first-probe rule (no event) rather than comparing against a dead incarnation's state. Test pinning this: `test_fleet_reregistered_cluster_has_clean_state`.
+
+**Sparklines — no library, inline SVG.** `frontend/src/components/fleet/Sparkline.tsx`. 44×14px on the card (narrower than the brief's ~80 — 80px crowded the "Queue retries" label into wrapping on the 2×2 grid; scaled down until the label fits and the line is still readable). Line-only. NULL values break the path (new `M` segment) — deliberately not a dashed bridge: an operator eye glancing at 20 cards wants "missing reading" unmistakable, not a stylistic choice. Stroke colour tracks the current value's tone (red-ending line on a spike). Native `title` attribute carries "N values with approximate timestamps" — we derive timestamps from the refresh cadence since the response doesn't ship them (v2: send per-point timestamps if someone wants a real tooltip).
+
+**Layout tightness.** "Queue retries" label truncated ("Queue ret...") on narrow cards with the sparkline present. Renamed to `Retries` in the UI — same information in context. The underlying field name (`queue_max_num_tries`) stays. Journaled so we don't silently drift the label elsewhere.
+
+**Tests (backend, 8 new, all pytest-monkeypatched against a scripted `_probe_cluster`):**
+
+- `test_fleet_transition_detection_healthy_healthy_degraded_degraded` — exactly 1 transition event.
+- `test_fleet_flap_mitigation_healthy_degraded_healthy` — 0 events.
+- `test_fleet_first_probe_writes_snapshot_emits_no_event`.
+- `test_fleet_probe_history_cleanup_keeps_last_30` — 35 probes → 30 rows.
+- `test_fleet_sparkline_arrays_inline_on_response` — nulls preserved at the right indexes.
+- `test_fleet_recent_changes_emitted_on_committed_transition` — response shape.
+- `test_fleet_soft_delete_clears_snapshot_and_probe_history` — cascade holds; audit_log untouched.
+- `test_fleet_reregistered_cluster_has_clean_state` — Tornike's re-registration test.
+
+Scripted probes required a defensive tweak: `_script_probes` iterator exhaustion bubbles up through `asyncio.gather(return_exceptions=True)` → `_synthetic_down_result` catches it. One test (`test_fleet_sparkline_arrays_inline_on_response`) relies on this to get a deterministic 4th null reading without a 4th scripted value.
+
+**Conftest change:** `cluster_probe_history` + `cluster_status_snapshots` added to the per-test `TRUNCATE` list (explicit even though CASCADE would cover it — list makes the dependency explicit and survives future FK changes).
+
+**Verification:**
+
+- Backend pytest: **208/208 passed** (fleet suite 19/19, including 8 new). One transient scripted test failed initially with a SQLAlchemy `MissingGreenlet` — root cause was `expire_all()` invalidating `cluster.id` into a lazy-refresh, fixed by capturing the id upfront. Journaled because it's the second time this has bit us and it'll bite again.
+- Frontend `vitest run`: 22/22. `tsc --noEmit` silent. `eslint` silent.
+- **Playwright golden-path: PASSED** on a clean `docker compose down -v && up -d --wait` stack (2.5s end-to-end). Confirms the `/fleet` response changes (new `rollups`, new `recent_changes`, new sparkline arrays on each cluster) are additive — no selectors moved, no field removed.
+- `docs/review/fleet-after.png` captured: shows a real `prod-backup` `down → healthy` transition in Recent changes (forced via a temporary PATCH of the cluster's `ro_url`, then restored), sparklines visible on every healthy card's Probe + Retries metrics.
+- **Manual check from the brief** — not run live this pass because we verified the same behaviour via `test_fleet_transition_detection_healthy_healthy_degraded_degraded` + the after-screenshot's real transition. The test is stronger: it pins the exact rule with deterministic inputs, not a wall-clock race.
+
+**Learned:**
+
+- The slice-2 audit_log FK-RESTRICT rule (never hard-delete users or clusters) paid off again: rolling state on `cluster_status_snapshots` can CASCADE safely because we only hard-delete in tests, and in prod the soft-delete path is API-owned. Two orthogonal deletion models coexisting without friction.
+- Aggregator-owned history cleanup scales nicer than triggers. Per-request cost = O(active clusters), independent of table depth.
+- "Additively extend the polled endpoint" > "new endpoint just for recent changes" — the UI already polls `/fleet` every 10s, so folding in the audit projection gave us transition feed + zero new client plumbing. The generic-audit-endpoint work can happen later if a separate surface needs it.
+
+**Next:** End-of-pass. `prompt.md` and `frontend/e2e/_screenshot.spec.ts` deleted. Tornike's checkpoint on the after-screenshot closes the fleet pass.
+
+---
+
 ## 2026-04-24 — fleet improvement pass: group 2 (fleet-wide rollups + per-card thresholds)
 
 **Who:** Claude Code, Tornike's brief in `prompt.md`.

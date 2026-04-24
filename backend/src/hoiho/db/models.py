@@ -54,6 +54,12 @@ class AuditEventType(StrEnum):
     QUERY_EXECUTED = "query_executed"
     QUERY_REJECTED = "query_rejected"
     QUERY_FAILED = "query_failed"
+    # Fleet aggregator status transitions (fleet improvement pass, Group 3).
+    # Emitted when a cluster's committed status changes (healthy/degraded/
+    # down). Detail carries {from_status, to_status, cluster_id,
+    # cluster_name}. Subject to two-probe flap mitigation — see
+    # cluster_status_snapshots.pending_status.
+    CLUSTER_STATUS_CHANGED = "cluster_status_changed"
 
 
 class ClusterTier(StrEnum):
@@ -163,3 +169,45 @@ class AuditLog(Base):
     ip: Mapped[str | None] = mapped_column(String(64), default=None)
     user_agent: Mapped[str | None] = mapped_column(String(512), default=None)
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
+
+
+class ClusterStatusSnapshot(Base):
+    """Rolling per-cluster status, written by the fleet aggregator.
+
+    One row per cluster. ``status`` is the current committed status;
+    ``pending_status`` implements the two-probe flap mitigation. See
+    Alembic 0004 and the fleet aggregator's ``_resolve_transition``.
+    """
+
+    __tablename__ = "cluster_status_snapshots"
+
+    cluster_id: Mapped[UUID] = mapped_column(
+        ForeignKey("clusters.id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(String(20))
+    pending_status: Mapped[str | None] = mapped_column(String(20), default=None)
+    last_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ClusterProbeHistory(Base):
+    """Rolling buffer of the last 30 probe observations per cluster.
+
+    Feeds the inline fleet sparklines (probe_ms + queue_retries_max).
+    NULL ``probe_ms`` / NULL ``queue_retries_max`` means "probe failed";
+    the sparkline renders a broken segment. Aggregator-owned cleanup
+    keeps only the last 30 per cluster on each probe cycle.
+    """
+
+    __tablename__ = "cluster_probe_history"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    cluster_id: Mapped[UUID] = mapped_column(
+        ForeignKey("clusters.id", ondelete="CASCADE"), index=True
+    )
+    probed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    probe_ms: Mapped[int | None] = mapped_column(default=None)
+    queue_retries_max: Mapped[int | None] = mapped_column(default=None)

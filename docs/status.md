@@ -1,12 +1,18 @@
 # Project status
 
-**Last updated:** 2026-04-23 (slices 0–9 complete + polish-1 shipped)
+**Last updated:** 2026-04-24 (slices 0–9 complete + polish-1 shipped + fleet improvement pass shipped)
 
 ## What's done
 
 - **Slice 0 — bootstrap + config realignment. ✅**
 - **Slice 1 — design foundation. ✅** Tokens, primitives (12), shell, gallery, self-hosted fonts. See journal.
 - **Slice 2 — auth spine. ✅** Local auth + sha256-hashed sessions + audit-log rate limit + forced change. See journal.
+
+- **Fleet improvement pass — 2026-04-24. ✅** Three commits:
+  - `feat(fleet): density + visual hierarchy + env grouping + refresh interval fix` (Group 1) — 2×2 metrics, card-tint-by-status, prod/staging/dev sections with auto-skip-when-single, refresh default reconfirmed at 10s.
+  - `feat(fleet): fleet-wide rollups + per-card thresholds` (Group 2) — 4-tile rollup strip (active queries / nodes / data under mgmt / stuck mutations), threshold-tone coloring on per-card metric values via `src/lib/fleet-thresholds.ts`, meta-query filter extended to `system.parts`.
+  - `feat(fleet): status transition tracking + sparklines (migrations 0004, 0005)` (Group 3) — `cluster_status_snapshots` rolling state with two-probe flap mitigation, `cluster_probe_history` rolling 30-row buffer per cluster with aggregator-owned cleanup, `cluster_status_changed` audit events, "Recent changes" section on `/fleet`, inline SVG sparklines (no library) for probe latency + retries, soft-delete cascade on snapshot + history (Tornike's add).
+  - Journal entries per group. See `docs/journal.md` 2026-04-24.
 
 - **Slice 9 — final polish. ✅**
   - ADR-0004 honoured: `pnpm run generate-api` now actually runs. `frontend/src/lib/api/` holds the generated SDK + types + client runtime. `frontend/src/lib/api-client.ts` rewritten as a thin wrapper delegating to the generated SDK; historic function names + `ApiError` class preserved so call sites didn't move. `scripts/patch-generated.mjs` prepends `// @ts-nocheck` to the generated runtime.

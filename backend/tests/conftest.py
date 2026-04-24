@@ -100,9 +100,15 @@ async def _truncate_between_tests(postgres_url: str, db_engine) -> AsyncIterator
     from sqlalchemy import text
 
     async with db_engine.begin() as conn:
+        # cluster_probe_history + cluster_status_snapshots (Alembic 0004 /
+        # 0005) are CASCADE'd via the clusters FK, but listing them
+        # explicitly makes the order of operations obvious and survives
+        # a future FK change.
         await conn.execute(
             text(
-                "TRUNCATE TABLE clusters, audit_log, sessions, users "
+                "TRUNCATE TABLE "
+                "cluster_probe_history, cluster_status_snapshots, "
+                "clusters, audit_log, sessions, users "
                 "RESTART IDENTITY CASCADE"
             )
         )

@@ -44,6 +44,7 @@ import type {
   FleetChecks as GenFleetChecks,
   FleetClusterOut as GenFleetClusterOut,
   FleetOut as GenFleetOut,
+  FleetRecentChange as GenFleetRecentChange,
   FleetRollups as GenFleetRollups,
   HoihoApiQueriesColumnOut as GenQueryColumn,
   HoihoApiSchemaColumnOut as GenSchemaColumn,
@@ -328,6 +329,7 @@ export type FleetStatus = "healthy" | "degraded" | "down";
 export type FleetChecks = GenFleetChecks;
 export type FleetClusterOut = GenFleetClusterOut;
 export type FleetOut = GenFleetOut;
+export type FleetRecentChange = GenFleetRecentChange;
 export type FleetRollups = GenFleetRollups;
 
 export async function getFleet(cookieHeader?: string): Promise<FleetOut> {
