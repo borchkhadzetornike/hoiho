@@ -100,6 +100,9 @@ One-line what + one-line why-deferred per item — enough context that a future 
 - **hey-api runtime `exactOptionalPropertyTypes` compatibility** — `core/*.gen.ts` needs `// @ts-nocheck` via `scripts/patch-generated.mjs`. Deferred: pinned upstream; drop the pragma when the runtime is strict-clean.
 - **`skills/project-memory`: brief-vs-shipped enumeration at checkpoint** — lesson from slice 7/8 scope miss. Deferred per Tornike's slice-9 triage: add after slice 9.
 - **Maintenance-slice pattern** — an explicit owner-slice for cross-cutting concerns (CI, codegen, docs, test tooling) so they don't accumulate as silent debt. Deferred: flagged in slice-9 journal as the v2 planning takeaway. Not a code change.
+- **Extract `recent_changes` from `/fleet` into a generic `/audit` endpoint** — currently inlined on the `/fleet` response because `/fleet` is the only consumer of `cluster_status_changed` audit events. **Trigger condition (explicit, per Tornike's fleet-pass sign-off):** when a second consumer for `audit_log` queries appears (admin audit viewer, transition history page, etc.). Until then the inline form keeps the polling-cadence symmetry between writer and reader.
+- **Aggregator-owned `cluster_probe_history` cleanup is in the `/fleet` hot path** — works at small scale (per-request DELETE touches only active-cluster tails). Watch the journal if a 50+-cluster / 10s-poll fleet ever surfaces a hotspot. Easy to forget that table cleanup now runs on every aggregator invocation.
+- **Cut a `v1.1.0` tag** — slice 9 polish + polish-1 + the fleet improvement pass have all landed post-`v1.0.0`. Per Tornike's instinct: tag after one more pass (probably the navigation polish) so there's a stable "what real users got" reference. Decide the cut point at the next pass close-out.
 
 ### Slice 6-8 substitutions for SHOW / EXPLAIN (ADR-0008)
 

@@ -16,6 +16,23 @@ Append-only log. Newest entries at the top. One entry per session or significant
 
 ---
 
+## 2026-04-24 — fleet improvement pass shipped — close-out + ambient observations
+
+**Who:** Tornike signed off after the Group 3 checkpoint.
+**What:** Three commits on `main` (`614af7e`, `304b7d1`, `40536fa`). Backend 208/208, frontend Vitest 22/22, Playwright golden-path 2.5s pass on clean compose state.
+
+**Two ambient observations Tornike flagged (no immediate action, but worth pinning so they don't get lost):**
+
+1. **Tag cadence.** Slice 9 polish, polish-1, and the fleet improvement pass have all landed post-`v1.0.0`. None of it is in any tag. Decision deferred: cut `v1.1.0` after one more pass — the navigation polish that started but didn't ship. v2-backlog entry added with the explicit cut-point trigger.
+
+2. **`cluster_probe_history` cleanup is now in the hot path.** The aggregator-owned trim ("delete rows beyond the last 30 per cluster") runs once per `/fleet` request. Fine at the v1 scale, but at 50+ clusters with a 10s poll it's 50 DELETEs every 10s. The `(cluster_id, probed_at DESC)` index keeps each one cheap, but the aggregate cost grows linearly with fleet size on what's already a relatively chatty endpoint. Watch the journal for any "fleet endpoint slow" signals — the cleanup is the easy-to-forget moving part now. v2-backlog entry added.
+
+**Audit-extraction trigger condition (also v2-backlog):** Tornike confirmed that inlining `recent_changes` on `/fleet` was the right v1 call given the single consumer. The factor-out to a generic `/audit` endpoint should happen *when a second consumer for audit_log queries appears* (admin audit viewer, transition history page, etc.) — not before. Trigger condition spelled out in the backlog so a future session doesn't have to re-derive it.
+
+**Push:** the three pass commits pushed to origin/main once this entry lands.
+
+---
+
 ## 2026-04-24 — fleet improvement pass: group 3 (status transition tracking + sparklines)
 
 **Who:** Claude Code, Tornike's brief in `prompt.md` + his Group 3 soft-delete-cleanup add.
